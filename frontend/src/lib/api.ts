@@ -2,19 +2,26 @@ import axios from 'axios'
 import { useAuthStore } from '@/store/authStore'
 import { toast } from 'sonner'
 import { PAYMENT_RAIL } from '@/lib/rail'
+import { clearStoredAuthToken, setStoredAuthToken } from '@/lib/authStorage'
 
 // ── Token helpers ────────────────────────────────────────────────────────────
 // We persist the access_token in localStorage as a fallback for cross-site
-// environments (Vercel + Render) where Chrome blocks third-party cookies.
-// The backend already accepts both HttpOnly cookie AND Authorization header.
+// environments (Vercel + Render) where Chrome blocks third-party cookies, and
+// mirror it to IndexedDB so the Service Worker can execute notification actions.
 const TOKEN_KEY = 'baros_access_token'
 // Kept next to the access token so a session survives environments where
 // third-party cookies are blocked outright (iOS Safari, installed PWAs). The
 // backend rotates this on every refresh, so it keeps sliding forward.
 const REFRESH_KEY = 'baros_refresh_token'
 
-export const saveToken = (token: string) => localStorage.setItem(TOKEN_KEY, token)
-export const clearToken = () => localStorage.removeItem(TOKEN_KEY)
+export const saveToken = (token: string) => {
+  localStorage.setItem(TOKEN_KEY, token)
+  void setStoredAuthToken(token)
+}
+export const clearToken = () => {
+  localStorage.removeItem(TOKEN_KEY)
+  void clearStoredAuthToken()
+}
 export const getToken = () => localStorage.getItem(TOKEN_KEY)
 
 export const saveRefreshToken = (token: string) => localStorage.setItem(REFRESH_KEY, token)

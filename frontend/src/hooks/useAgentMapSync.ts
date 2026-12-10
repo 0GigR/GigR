@@ -1,18 +1,15 @@
 /**
  * useAgentMapSync.ts — React hook synchronizing background agent activity with the map.
  *
- * Observes agent tasks from the store to detect when the agent is running geo searches,
- * extracts spatial results (services/jobs with coordinates) from task logs, and provides
- * reactive markers and searching indicators to map components (MapExplorer, NeighborhoodMap).
- *
- * House Standard Compliance:
- * - Zero emojis
- * - No banned variable names
+ * Extracts both services and jobs (with coordinates) from completed agent tasks so
+ * the unified map can render live pins directly on the Leaflet canvas as well as
+ * highlight the top match.
  */
 
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, useEffect } from 'react'
 import { useAgentStore, AgentTask } from '@/store/agentStore'
 import { isFeatureEnabled } from '@/lib/featureFlags'
+import { isValidCoordinatePair } from '@/lib/geo'
 
 export interface AgentMapPinItem {
   id: string
@@ -25,7 +22,6 @@ export interface AgentMapPinItem {
 }
 
 const DISMISSED_TASKS_KEY = 'gigr:dismissed_agent_map_tasks'
-// Overlay expires after 15 minutes of completion so historical tasks do not pollute the map.
 const MAX_OVERLAY_AGE_MS = 15 * 60 * 1000
 
 function getStoredDismissedIds(): Set<string> {
@@ -49,18 +45,111 @@ function persistDismissedIds(ids: Set<string>) {
   }
 }
 
+function mapRowsToPins(rows: unknown, kind: 'service' | 'job'): AgentMapPinItem[] {
+  if (!Array.isArray(rows)) return []
+  const pins: AgentMapPinItem[] = []
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const item = row as Record<string, unknown>
+    const lat = Number(item.latitude)
+    const lng = Number(item.longitude)
+    if (isValidCoordinatePair(lat, lng)) {
+      pins.push({
+        id: String(item.id),
+        title: String(item.title || (kind === 'job' ? 'Job Listing' : 'Service Provider')),
+        price: Number(item.price || 0),
+        latitude: lat,
+        longitude: lng,
+        kind,
+        distanceKm: typeof item.distance_km === 'number' ? item.distance_km : null,
+      })
+    }
+  }
+  return pins
+}
+
+/** Pure helper extracting service + job map pins from a completed agent task. */
+export function extractPinsFromTask(task: AgentTask): AgentMapPinItem[] {
+  const collected: AgentMapPinItem[] = []
+  const seen = new Set<string>()
+  const pushUnique = (pins: AgentMapPinItem[]) => {
+    for (const p of pins) {
+      const k = `${p.kind}:${p.id}`
+      if (!seen.has(k)) {
+        seen.add(k)
+        collected.push(p)
+      }
+    }
+  }
+
+  for (const logItem of task.logs || []) {
+    const payload = logItem.data as Record<string, unknown> | null | undefined
+    if (!payload) continue
+    if (payload.render_type === 'service_cards' || Array.isArray(payload.services)) {
+      pushUnique(mapRowsToPins(payload.services, 'service'))
+    }
+    if (payload.render_type === 'job_cards' || Array.isArray(payload.jobs)) {
+      pushUnique(mapRowsToPins(payload.jobs, 'job'))
+    }
+  }
+
+  if (task.result && typeof task.result === 'object') {
+    const res = task.result as Record<string, unknown>
+    pushUnique(mapRowsToPins(res.services, 'service'))
+    pushUnique(mapRowsToPins(res.jobs, 'job'))
+  }
+
+  return collected
+}
+
+function resolveLatestAgentPins(
+  tasks: AgentTask[],
+  clearedTaskIds: Set<string>,
+  isMapFeatureActive: boolean,
+  nowMs: number,
+) {
+  if (!isMapFeatureActive) {
+    return { agentMarkers: [] as AgentMapPinItem[], activeTaskId: null as string | null, activeTaskQuery: '' }
+  }
+  for (const task of tasks) {
+    if (clearedTaskIds.has(task.id)) continue
+    if (task.status !== 'completed') continue
+    const ts = task.completed_at || task.updated_at || task.created_at
+    if (!ts) continue
+    const ageMs = nowMs - new Date(ts).getTime()
+    if (isNaN(ageMs) || ageMs > MAX_OVERLAY_AGE_MS) continue
+
+    const pins = extractPinsFromTask(task)
+    if (pins.length > 0) {
+      return {
+        agentMarkers: pins,
+        activeTaskId: task.id,
+        activeTaskQuery: task.command_text,
+      }
+    }
+  }
+  return { agentMarkers: [] as AgentMapPinItem[], activeTaskId: null as string | null, activeTaskQuery: '' }
+}
+
 export function useAgentMapSync() {
   const tasks = useAgentStore((state) => state.tasks)
   const isMapFeatureActive = isFeatureEnabled('mapResults')
   const [clearedTaskIds, setClearedTaskIds] = useState<Set<string>>(() => getStoredDismissedIds())
+  const [nowMs, setNowMs] = useState<number>(() => Date.now())
 
-  // Check if any geo-search task is actively executing
+  useEffect(() => {
+    const t = setTimeout(() => setNowMs(Date.now()), 0)
+    return () => clearTimeout(t)
+  }, [tasks])
+
   const activeSearchTask = useMemo<AgentTask | null>(() => {
     return (
       tasks.find(
         (t) =>
           (t.status === 'running' || t.status === 'queued') &&
-          ['find_service', 'find_job', 'negotiate', 'proactive_hunt'].includes(t.task_type)
+          ['find_service', 'find_job', 'search', 'negotiate', 'proactive_hunt', 'pending', 'generic'].includes(
+            t.task_type,
+          ),
       ) || null
     )
   }, [tasks])
@@ -68,87 +157,10 @@ export function useAgentMapSync() {
   const isAgentSearching = Boolean(activeSearchTask) && isMapFeatureActive
   const activeSearchQuery = activeSearchTask?.command_text || ''
 
-  // Collect markers from the most recent completed search task (only within the recency window)
-  const agentMarkers = useMemo<AgentMapPinItem[]>(() => {
-    if (!isMapFeatureActive) return []
-
-    const now = Date.now()
-
-    // Look for recent completed tasks that yielded service or job cards with coordinates
-    for (const task of tasks) {
-      if (clearedTaskIds.has(task.id)) continue
-
-      // Only completed tasks should ever produce search overlay markers on the map
-      if (task.status !== 'completed') continue
-
-      // Only show overlay if the task was completed or created recently (within MAX_OVERLAY_AGE_MS)
-      const taskTimestamp = task.completed_at || task.updated_at || task.created_at
-      if (taskTimestamp) {
-        const ageMs = now - new Date(taskTimestamp).getTime()
-        if (isNaN(ageMs) || ageMs > MAX_OVERLAY_AGE_MS) {
-          continue
-        }
-      } else {
-        continue
-      }
-
-      // Check task logs for render_type: service_cards
-      for (const logItem of task.logs || []) {
-        const payloadData = logItem.data as Record<string, unknown> | null | undefined
-        if (payloadData && payloadData.render_type === 'service_cards') {
-          const rawServices = payloadData.services as Array<Record<string, unknown>> | undefined
-          if (Array.isArray(rawServices)) {
-            const mappedPins: AgentMapPinItem[] = []
-            for (const s of rawServices) {
-              const lat = Number(s.latitude)
-              const lng = Number(s.longitude)
-              if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
-                mappedPins.push({
-                  id: String(s.id),
-                  title: String(s.title || 'Service Provider'),
-                  price: Number(s.price || 0),
-                  latitude: lat,
-                  longitude: lng,
-                  kind: 'service',
-                  distanceKm: typeof s.distance_km === 'number' ? s.distance_km : null,
-                })
-              }
-            }
-            if (mappedPins.length > 0) {
-              return mappedPins
-            }
-          }
-        }
-      }
-
-      // Check task result for services with geo
-      if (task.result && Array.isArray((task.result as Record<string, unknown>).services)) {
-        const rawServices = (task.result as Record<string, unknown>).services as Array<
-          Record<string, unknown>
-        >
-        const mappedPins: AgentMapPinItem[] = []
-        for (const s of rawServices) {
-          const lat = Number(s.latitude)
-          const lng = Number(s.longitude)
-          if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
-            mappedPins.push({
-              id: String(s.id),
-              title: String(s.title || 'Service Provider'),
-              price: Number(s.price || 0),
-              latitude: lat,
-              longitude: lng,
-              kind: 'service',
-            })
-          }
-        }
-        if (mappedPins.length > 0) {
-          return mappedPins
-        }
-      }
-    }
-
-    return []
-  }, [tasks, clearedTaskIds, isMapFeatureActive])
+  const latestResult = useMemo(
+    () => resolveLatestAgentPins(tasks, clearedTaskIds, isMapFeatureActive, nowMs),
+    [tasks, clearedTaskIds, isMapFeatureActive, nowMs],
+  )
 
   const clearAgentPins = useCallback(() => {
     const allTaskIds = new Set(tasks.map((t) => t.id))
@@ -162,8 +174,10 @@ export function useAgentMapSync() {
   return {
     isAgentSearching,
     activeSearchQuery,
-    agentMarkers,
-    hasAgentResults: agentMarkers.length > 0,
+    agentMarkers: latestResult.agentMarkers,
+    activeTaskId: latestResult.activeTaskId,
+    activeTaskQuery: latestResult.activeTaskQuery,
+    hasAgentResults: latestResult.agentMarkers.length > 0,
     clearAgentPins,
   }
 }

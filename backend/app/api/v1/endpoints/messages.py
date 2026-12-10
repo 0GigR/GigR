@@ -122,6 +122,12 @@ async def send_message(
             link=f"/dashboard/messages?jobId={job.id}",
             type="message",
             tag=f"chat:{job.id}",
+            image_url=current_user.profile_image_url,
+            renotify=True,
+            extra_data={
+                "job_id": str(job.id),
+                "applicant_id": str(msg.applicant_id) if msg.applicant_id else None,
+            },
         )
     await db.commit()
 

@@ -1008,6 +1008,8 @@ async def _tool_navigate(db: AsyncSession, user: User, args: Dict[str, Any]) -> 
         "dashboard": "/dashboard",
         "jobs": "/dashboard/jobs",
         "services": "/dashboard/services",
+        "map": "/dashboard/map",
+        "payments": "/dashboard/payments",
         "messages": "/dashboard/messages",
         "activity": "/dashboard/activity",
         "disputes": "/dashboard/disputes",
@@ -1018,6 +1020,555 @@ async def _tool_navigate(db: AsyncSession, user: User, args: Dict[str, Any]) -> 
     if not route:
         return _error(f"unknown page '{page}'")
     return {"ok": True, "route": route, "page": page}
+
+
+async def _tool_list_job_applications(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..crud.application import get_applications_for_job
+    from ..crud.job import get_job_by_id
+    from ..crud.user import get_user_by_id
+
+    job_id_raw = args.get("job_id")
+    if not job_id_raw:
+        return _error("job_id is required")
+    try:
+        jid = UUID(str(job_id_raw))
+    except (ValueError, TypeError):
+        return _error(f"invalid job_id '{job_id_raw}'")
+
+    job = await get_job_by_id(db, jid)
+    if not job:
+        return _error("job not found")
+    if job.client_id != user.id:
+        return _error("only the job client can list applications on this job")
+
+    apps = await get_applications_for_job(db, jid)
+    rows = []
+    for app in apps:
+        applicant = await get_user_by_id(db, app.applicant_id)
+        rows.append({
+            "application_id": str(app.id),
+            "applicant_id": str(app.applicant_id),
+            "applicant_name": (applicant.display_name if applicant else None) or "Applicant",
+            "message": _trim(app.message),
+            "proposed_price": float(app.proposed_price) if app.proposed_price is not None else float(job.price or 0),
+        })
+    return {"ok": True, "job_id": str(job.id), "job_title": job.title, "count": len(rows), "applications": rows}
+
+
+async def _tool_accept_application(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..crud.application import get_application_by_id, get_applications_for_job
+    from ..crud.job import assign_job, get_job_by_id
+    from ..crud.message import create_message
+    from ..crud.notification import create_notification
+    from ..crud.user import get_user_by_id
+    from .ws_manager import manager
+
+    job_id_raw = args.get("job_id")
+    app_id_raw = args.get("application_id")
+    provider_id_raw = args.get("provider_id") or args.get("applicant_id")
+
+    target_app = None
+    if app_id_raw:
+        try:
+            target_app = await get_application_by_id(db, UUID(str(app_id_raw)))
+        except (ValueError, TypeError):
+            return _error(f"invalid application_id '{app_id_raw}'")
+        if not target_app:
+            return _error("application not found")
+        job_id_raw = job_id_raw or str(target_app.job_id)
+        provider_id_raw = provider_id_raw or str(target_app.applicant_id)
+
+    if not job_id_raw:
+        return _error("job_id (or application_id) is required")
+    try:
+        jid = UUID(str(job_id_raw))
+    except (ValueError, TypeError):
+        return _error(f"invalid job_id '{job_id_raw}'")
+
+    job = await get_job_by_id(db, jid)
+    if not job:
+        return _error("job not found")
+    if job.client_id != user.id:
+        return _error("only the job client can accept an application")
+    if job.status != "open":
+        return _error(f"job is '{job.status}', must be 'open' to accept an applicant")
+
+    if not provider_id_raw:
+        apps = await get_applications_for_job(db, jid)
+        if not apps:
+            return _error("no applications exist for this job yet")
+        if len(apps) > 1:
+            return _error("multiple applications exist; specify provider_id or application_id")
+        provider_id_raw = str(apps[0].applicant_id)
+        target_app = apps[0]
+
+    try:
+        pid = UUID(str(provider_id_raw))
+    except (ValueError, TypeError):
+        return _error(f"invalid provider_id '{provider_id_raw}'")
+
+    await assign_job(db, job, pid)
+    if target_app and getattr(target_app, "proposed_price", None):
+        job.price = target_app.proposed_price
+    provider = await get_user_by_id(db, pid)
+    provider_name = (provider.display_name if provider else None) or "Provider"
+
+    auto = await create_message(
+        db,
+        job.id,
+        user.id,
+        f">> {user.display_name or 'The client'} hired you for \"{job.title}\"!",
+    )
+    await manager.broadcast_new_message(auto)
+    await create_notification(
+        db,
+        user_id=pid,
+        title="You're Hired!",
+        message=f"{user.display_name or 'The client'} assigned you to \"{job.title}\".",
+        link=f"/dashboard/jobs?jobId={job.id}",
+        type="accepted",
+        tag=f"job:{job.id}",
+        image_url=user.profile_image_url,
+        event_key=f"job-assigned:{job.id}:{pid}",
+        extra_data={"job_id": str(job.id)},
+    )
+    await db.flush()
+    return {
+        "ok": True,
+        "job_id": str(job.id),
+        "job_title": job.title,
+        "provider_id": str(pid),
+        "provider_name": provider_name,
+        "status": "assigned",
+    }
+
+
+async def _tool_decline_application(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..crud.application import delete_application, get_application_by_id
+    from ..crud.job import get_job_by_id
+    from ..crud.notification import create_notification
+
+    app_id_raw = args.get("application_id")
+    if not app_id_raw:
+        return _error("application_id is required")
+    try:
+        aid = UUID(str(app_id_raw))
+    except (ValueError, TypeError):
+        return _error(f"invalid application_id '{app_id_raw}'")
+
+    app = await get_application_by_id(db, aid)
+    if not app:
+        return _error("application not found")
+    job = await get_job_by_id(db, app.job_id)
+    if not job:
+        await delete_application(db, app)
+        return {"ok": True, "declined": True, "application_id": str(aid)}
+    if job.client_id != user.id and app.applicant_id != user.id:
+        return _error("only the job client or applicant can remove this application")
+
+    applicant_id = app.applicant_id
+    await delete_application(db, app)
+    if job.client_id == user.id and applicant_id != user.id:
+        await create_notification(
+            db,
+            user_id=applicant_id,
+            title="Application Update",
+            message=f"Your application for \"{job.title}\" was declined.",
+            link="/dashboard/jobs",
+            type="system",
+            tag=f"job:{job.id}",
+            event_key=f"application-declined:{aid}",
+        )
+    await db.flush()
+    return {"ok": True, "declined": True, "application_id": str(aid), "job_title": job.title}
+
+
+async def _tool_send_message(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..crud.job import get_job_by_id
+    from ..crud.message import create_message
+    from ..crud.notification import create_notification
+    from .ws_manager import manager
+
+    job_id_raw = args.get("job_id")
+    content = str(args.get("content") or "").strip()
+    if not job_id_raw or not content:
+        return _error("job_id and non-empty content are required")
+    try:
+        jid = UUID(str(job_id_raw))
+    except (ValueError, TypeError):
+        return _error(f"invalid job_id '{job_id_raw}'")
+
+    job = await get_job_by_id(db, jid)
+    if not job:
+        return _error("job not found")
+
+    applicant_uuid: Optional[UUID] = None
+    if args.get("applicant_id"):
+        try:
+            applicant_uuid = UUID(str(args["applicant_id"]))
+        except (ValueError, TypeError):
+            return _error("invalid applicant_id")
+    elif job.client_id != user.id and job.provider_id != user.id:
+        # Provider messaging on an open job uses their own applicant discussion thread.
+        applicant_uuid = user.id
+
+    msg = await create_message(db, job.id, user.id, content, applicant_id=applicant_uuid)
+    await manager.broadcast_new_message(msg)
+
+    recipient_id = (
+        applicant_uuid if (applicant_uuid and user.id == job.client_id)
+        else (job.provider_id if user.id == job.client_id else job.client_id)
+    )
+    if recipient_id:
+        await create_notification(
+            db,
+            user_id=recipient_id,
+            title=f"New message from {user.display_name or 'Someone'}",
+            message=content[:100] + ("..." if len(content) > 100 else ""),
+            link=f"/dashboard/messages?jobId={job.id}",
+            type="message",
+            tag=f"chat:{job.id}",
+            image_url=user.profile_image_url,
+            extra_data={"job_id": str(job.id), "applicant_id": str(applicant_uuid) if applicant_uuid else None},
+        )
+    await db.flush()
+    return {"ok": True, "message_id": str(msg.id), "job_id": str(job.id), "recipient_id": str(recipient_id) if recipient_id else None}
+
+
+async def _tool_agree_price(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    from decimal import Decimal
+    from ..crud.job import get_job_by_id
+    from ..crud.message import create_message
+    from ..crud.notification import create_notification
+    from .ws_manager import manager
+
+    job_id_raw = args.get("job_id")
+    price_raw = args.get("price")
+    if not job_id_raw or price_raw is None:
+        return _error("job_id and price are required")
+    try:
+        jid = UUID(str(job_id_raw))
+        price_val = Decimal(str(price_raw))
+    except Exception:
+        return _error("invalid job_id or price")
+    if price_val <= 0:
+        return _error("price must be greater than zero")
+
+    job = await get_job_by_id(db, jid)
+    if not job:
+        return _error("job not found")
+    if job.client_id != user.id and job.provider_id != user.id:
+        return _error("only job participants can agree a price")
+    if job.status not in ("requested", "open", "assigned"):
+        return _error(f"job is '{job.status}'; funded contracts require a scope amendment rather than overwriting price")
+
+    if args.get("title"):
+        job.title = str(args["title"]).strip()[:255]
+    if args.get("description"):
+        job.description = str(args["description"]).strip()
+    job.price = price_val
+    if job.provider_id and job.status == "requested":
+        job.status = "assigned"
+
+    await db.flush()
+    msg = await create_message(
+        db,
+        job.id,
+        user.id,
+        f"Contract terms set: \"{job.title}\" for NGN {float(job.price):,.2f}.",
+    )
+    await manager.broadcast_new_message(msg)
+    other_id = job.provider_id if user.id == job.client_id else job.client_id
+    if other_id:
+        await create_notification(
+            db,
+            user_id=other_id,
+            title="Contract Terms Set",
+            message=f"{user.display_name or 'The counterparty'} agreed on NGN {float(job.price):,.2f} for \"{job.title}\".",
+            link=f"/dashboard/messages?jobId={job.id}",
+            type="work",
+            tag=f"job:{job.id}",
+            image_url=user.profile_image_url,
+            extra_data={"job_id": str(job.id)},
+        )
+    return {"ok": True, "job_id": str(job.id), "title": job.title, "price": float(job.price), "status": job.status}
+
+
+async def _tool_raise_dispute(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..crud.dispute import create_dispute, get_dispute_by_job
+    from ..crud.job import get_job_by_id
+    from ..crud.notification import create_notification
+    from ..crud.user import get_user_by_id
+    from ..schemas.dispute import DisputeCreate
+
+    job_id_raw = args.get("job_id")
+    reason = str(args.get("reason") or "").strip()
+    if not job_id_raw or not reason:
+        return _error("job_id and reason are required")
+    try:
+        jid = UUID(str(job_id_raw))
+    except (ValueError, TypeError):
+        return _error(f"invalid job_id '{job_id_raw}'")
+
+    job = await get_job_by_id(db, jid)
+    if not job:
+        return _error("job not found")
+    if job.client_id != user.id and job.provider_id != user.id:
+        return _error("only job participants can raise a dispute")
+    if not job.provider_id:
+        return _error("cannot dispute a job with no assigned provider")
+    if job.status not in ("funded", "in_progress", "work_submitted"):
+        return _error(f"disputes require an active funded/in-progress job (current status: '{job.status}')")
+
+    existing = await get_dispute_by_job(db, jid)
+    if existing:
+        return {"ok": True, "already_exists": True, "dispute_id": str(existing.id), "status": str(existing.status)}
+
+    other_id = job.provider_id if user.id == job.client_id else job.client_id
+    other_user = await get_user_by_id(db, other_id) if other_id else None
+    other_name = (other_user.display_name if other_user else None) or "counterparty"
+    amount_val = float(job.price or 0)
+
+    # Confirmation gate: destructive/money-freezing action requires explicit confirm=true.
+    if not bool(args.get("confirm")):
+        return {
+            "ok": False,
+            "confirmation_required": True,
+            "action": "raise_dispute",
+            "job_id": str(job.id),
+            "job_title": job.title,
+            "amount": amount_val,
+            "recipient": other_name,
+            "reason": reason,
+            "prompt": (
+                f"Confirm raising a dispute on '{job.title}' ({amount_val:.2f} NGN) against "
+                f"{other_name} for: {reason}. Reply 'yes' to freeze release and file."
+            ),
+        }
+
+    dispute = await create_dispute(
+        db,
+        job.client_id,
+        job.provider_id,
+        DisputeCreate(job_id=job.id, reason=reason),
+        raised_by=user.id,
+    )
+    job.status = "disputed"
+    if other_id:
+        await create_notification(
+            db,
+            user_id=other_id,
+            title="Dispute Raised",
+            message=f"{user.display_name or 'Counterparty'} opened a dispute on \"{job.title}\": {reason[:80]}",
+            link=f"/dashboard/disputes?jobId={job.id}",
+            type="dispute",
+            tag=f"job:{job.id}",
+            event_key=f"dispute-created:{dispute.id}",
+        )
+    await db.flush()
+    return {
+        "ok": True,
+        "dispute_id": str(dispute.id),
+        "job_id": str(job.id),
+        "job_title": job.title,
+        "status": "disputed",
+    }
+
+
+async def _tool_leave_review(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..crud.job import get_job_by_id
+    from ..crud.notification import create_notification
+    from ..crud.vouch import create_vouch, get_vouch_by_job
+    from . import kora_escrow, paypal_escrow
+
+    job_id_raw = args.get("job_id")
+    if not job_id_raw:
+        return _error("job_id is required")
+    try:
+        jid = UUID(str(job_id_raw))
+    except (ValueError, TypeError):
+        return _error(f"invalid job_id '{job_id_raw}'")
+
+    job = await get_job_by_id(db, jid)
+    if not job:
+        return _error("job not found")
+    if job.client_id != user.id:
+        return _error("only the client who posted this job can leave a vouch/review")
+    if job.status != "completed":
+        return _error(f"job must be 'completed' before vouching (current status: '{job.status}')")
+    if not job.provider_id:
+        return _error("job has no assigned provider to review")
+
+    existing = await get_vouch_by_job(db, jid)
+    if existing:
+        return {"ok": True, "already_vouched": True, "vouch_id": str(existing.id), "job_id": str(job.id)}
+
+    if kora_escrow.uses_kora(job):
+        ref = f"kora:{job.kora_payout_reference or job.kora_charge_ref or job.id}"
+    elif paypal_escrow.uses_paypal(job):
+        ref = f"paypal:{job.paypal_payout_batch_id or job.paypal_capture_id or job.id}"
+    else:
+        ref = f"local:{job.id}"
+
+    vouch = await create_vouch(db, job.id, user.id, job.provider_id, ref, ref)
+    await create_notification(
+        db,
+        user_id=job.provider_id,
+        title="New Vouch Received!",
+        message=f"{user.display_name or 'A client'} vouched for you on \"{job.title}\"!",
+        link="/dashboard/profile",
+        type="vouch",
+        tag=f"job:{job.id}",
+        image_url=user.profile_image_url,
+        event_key=f"vouch-created:{vouch.id}",
+    )
+    return {"ok": True, "vouch_id": str(vouch.id), "job_id": str(job.id), "job_title": job.title}
+
+
+async def _tool_edit_listing(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    from decimal import Decimal
+    from ..crud.job import get_job_by_id
+    from ..crud.service import get_service_by_id
+
+    listing_id_raw = args.get("listing_id") or args.get("service_id") or args.get("job_id")
+    kind = str(args.get("kind") or "service").strip().lower()
+    if not listing_id_raw:
+        return _error("listing_id is required")
+    try:
+        lid = UUID(str(listing_id_raw))
+    except (ValueError, TypeError):
+        return _error(f"invalid listing_id '{listing_id_raw}'")
+
+    title = str(args["title"]).strip()[:255] if args.get("title") else None
+    description = str(args["description"]).strip() if args.get("description") else None
+    price = Decimal(str(args["price"])) if args.get("price") is not None else None
+    if price is not None and price <= 0:
+        return _error("price must be positive")
+
+    if kind == "job":
+        job = await get_job_by_id(db, lid)
+        if not job:
+            return _error("job not found")
+        if job.client_id != user.id:
+            return _error("you can only edit your own job")
+        if job.status not in ("open", "requested"):
+            return _error(f"cannot edit job in status '{job.status}'")
+        if title:
+            job.title = title
+        if description is not None:
+            job.description = description
+        if price is not None:
+            job.price = price
+        await db.flush()
+        return {"ok": True, "kind": "job", "id": str(job.id), "title": job.title, "price": float(job.price or 0)}
+
+    svc = await get_service_by_id(db, lid)
+    if not svc:
+        return _error("service listing not found")
+    if svc.provider_id != user.id:
+        return _error("you can only edit your own service listing")
+    if title:
+        svc.title = title
+    if description is not None:
+        svc.description = description
+    if price is not None:
+        svc.price = price
+    await db.flush()
+    return {"ok": True, "kind": "service", "id": str(svc.id), "title": svc.title, "price": float(svc.price or 0), "is_active": bool(svc.is_active)}
+
+
+async def _tool_pause_listing(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..crud.job import cancel_job_offchain, get_job_by_id
+    from ..crud.service import get_service_by_id
+
+    listing_id_raw = args.get("listing_id") or args.get("service_id") or args.get("job_id")
+    paused = bool(args.get("paused", True))
+    kind = str(args.get("kind") or "service").strip().lower()
+    if not listing_id_raw:
+        return _error("listing_id is required")
+    try:
+        lid = UUID(str(listing_id_raw))
+    except (ValueError, TypeError):
+        return _error(f"invalid listing_id '{listing_id_raw}'")
+
+    if kind == "job":
+        job = await get_job_by_id(db, lid)
+        if not job:
+            return _error("job not found")
+        if job.client_id != user.id:
+            return _error("you can only pause/cancel your own job")
+        if paused:
+            if not bool(args.get("confirm")):
+                return {
+                    "ok": False,
+                    "confirmation_required": True,
+                    "action": "pause_listing",
+                    "kind": "job",
+                    "job_id": str(job.id),
+                    "job_title": job.title,
+                    "amount": float(job.price or 0),
+                    "prompt": f"Confirm pausing/cancelling open job '{job.title}'?",
+                }
+            await cancel_job_offchain(db, job)
+            return {"ok": True, "kind": "job", "id": str(job.id), "paused": True, "status": job.status}
+        if job.status == "cancelled":
+            job.status = "open"
+        await db.flush()
+        return {"ok": True, "kind": "job", "id": str(job.id), "paused": False, "status": job.status}
+
+    svc = await get_service_by_id(db, lid)
+    if not svc:
+        return _error("service listing not found")
+    if svc.provider_id != user.id:
+        return _error("you can only pause or resume your own service listing")
+    svc.is_active = not paused
+    await db.flush()
+    return {"ok": True, "kind": "service", "id": str(svc.id), "title": svc.title, "paused": paused, "is_active": bool(svc.is_active)}
+
+
+async def _tool_verify_payout_account(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    from . import kora_escrow
+    from .kora_client import KoraError, KoraNotConfigured
+
+    payout_type = str(args.get("payout_type") or "bank_account").strip().lower()
+    currency = str(args.get("currency") or "NGN").strip().upper()
+    bank_country = str(args.get("bank_country") or "NG").strip().upper()
+    bank_code = str(args.get("bank_code") or "").strip() or None
+    account_number = str(args.get("account_number") or "").strip() or None
+    operator = str(args.get("operator") or "").strip() or None
+    mobile_number = str(args.get("mobile_number") or "").strip() or None
+
+    if payout_type == "bank_account" and (not bank_code or not account_number):
+        return _error("bank_code and account_number are required for bank_account verification")
+    if payout_type == "mobile_money" and (not operator or not mobile_number):
+        return _error("operator and mobile_number are required for mobile_money verification")
+
+    try:
+        updated = await kora_escrow.verify_and_save_payout_account(
+            db,
+            user,
+            payout_type=payout_type,
+            currency=currency,
+            bank_country=bank_country,
+            bank_code=bank_code,
+            account_number=account_number,
+            operator=operator,
+            mobile_number=mobile_number,
+        )
+    except (KoraNotConfigured, KoraError) as exc:
+        return _error(exc.message)
+
+    return {
+        "ok": True,
+        "verified": bool(updated.kora_payout_verified),
+        "payout_type": updated.kora_payout_type,
+        "bank_name": updated.kora_bank_name,
+        "account_name": updated.kora_account_name,
+        "account_number": updated.kora_account_number,
+        "mobile_operator": updated.kora_mobile_operator,
+        "mobile_number": updated.kora_mobile_number,
+        "currency": updated.kora_currency,
+    }
 
 
 async def _tool_cancel_jobs(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -1261,13 +1812,141 @@ _TOOL_TABLE: Dict[str, Dict[str, Any]] = {
             "properties": {
                 "page": {
                     "type": "string",
-                    "enum": ["home", "jobs", "services", "messages", "activity",
-                             "disputes", "profile", "ai"],
+                    "enum": [
+                        "home", "jobs", "services", "map", "payments",
+                        "messages", "activity", "disputes", "profile", "ai",
+                    ],
                 }
             },
             "required": ["page"],
         },
         "handler": _tool_navigate,
+    },
+    "list_job_applications": {
+        "description": "List applicants on a job owned by the user so they can accept or decline.",
+        "parameters": {
+            "type": "object",
+            "properties": {"job_id": {"type": "string"}},
+            "required": ["job_id"],
+        },
+        "handler": _tool_list_job_applications,
+    },
+    "accept_application": {
+        "description": "Accept a provider's application for the user's open job and assign them.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string"},
+                "application_id": {"type": "string"},
+                "provider_id": {"type": "string"},
+            },
+            "required": [],
+        },
+        "handler": _tool_accept_application,
+    },
+    "decline_application": {
+        "description": "Decline an applicant on the user's job or withdraw a pending application.",
+        "parameters": {
+            "type": "object",
+            "properties": {"application_id": {"type": "string"}},
+            "required": ["application_id"],
+        },
+        "handler": _tool_decline_application,
+    },
+    "send_message": {
+        "description": "Send a message to the provider or client on a job thread.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string"},
+                "content": {"type": "string"},
+                "applicant_id": {"type": "string"},
+            },
+            "required": ["job_id", "content"],
+        },
+        "handler": _tool_send_message,
+    },
+    "agree_price": {
+        "description": "Agree or set contract price and scope on an open, requested, or assigned job.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string"},
+                "price": {"type": "number"},
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+            },
+            "required": ["job_id", "price"],
+        },
+        "handler": _tool_agree_price,
+    },
+    "raise_dispute": {
+        "description": "Raise a dispute on an active funded/in-progress job. Confirmation-gated: first call returns details and asks for confirm=true.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string"},
+                "reason": {"type": "string"},
+                "confirm": {"type": "boolean"},
+            },
+            "required": ["job_id", "reason"],
+        },
+        "handler": _tool_raise_dispute,
+    },
+    "leave_review": {
+        "description": "Leave a vouch/review for the provider on a completed job.",
+        "parameters": {
+            "type": "object",
+            "properties": {"job_id": {"type": "string"}},
+            "required": ["job_id"],
+        },
+        "handler": _tool_leave_review,
+    },
+    "edit_listing": {
+        "description": "Edit the user's own service listing or open job (title, price, or description).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "listing_id": {"type": "string"},
+                "kind": {"type": "string", "enum": ["service", "job"]},
+                "title": {"type": "string"},
+                "price": {"type": "number"},
+                "description": {"type": "string"},
+            },
+            "required": ["listing_id"],
+        },
+        "handler": _tool_edit_listing,
+    },
+    "pause_listing": {
+        "description": "Pause or resume the user's own service listing (or pause/cancel an open job with confirmation).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "listing_id": {"type": "string"},
+                "paused": {"type": "boolean"},
+                "kind": {"type": "string", "enum": ["service", "job"]},
+                "confirm": {"type": "boolean"},
+            },
+            "required": ["listing_id"],
+        },
+        "handler": _tool_pause_listing,
+    },
+    "verify_payout_account": {
+        "description": "Verify and save the user's bank account or mobile money wallet for Kora payouts.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "payout_type": {"type": "string", "enum": ["bank_account", "mobile_money"]},
+                "bank_code": {"type": "string"},
+                "account_number": {"type": "string"},
+                "operator": {"type": "string"},
+                "mobile_number": {"type": "string"},
+                "currency": {"type": "string"},
+                "bank_country": {"type": "string"},
+            },
+            "required": [],
+        },
+        "handler": _tool_verify_payout_account,
     },
 }
 

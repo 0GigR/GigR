@@ -714,8 +714,24 @@ async def _apply_charge_funded(
             user_id=job.provider_id,
             title="Escrow Funded",
             message=f'The client funded "{job.title}" ({held_amount} {currency}). You can begin working!',
-            link="/dashboard/activity",
+            link=f"/dashboard/jobs?jobId={job.id}",
             type="payment",
+            tag=f"job:{job.id}",
+            event_key=f"kora-funded:{job.id}:{kora_ref}",
+            actions=[
+                {
+                    "action": "mark_complete",
+                    "kind": "execute",
+                    "title": "Mark complete",
+                    "job_id": str(job.id),
+                },
+                {
+                    "action": "open",
+                    "kind": "open",
+                    "title": "Open job",
+                },
+            ],
+            extra_data={"job_id": str(job.id)},
         )
 
 
