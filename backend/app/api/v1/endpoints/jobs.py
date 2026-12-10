@@ -779,7 +779,19 @@ async def fund_job_route(
     if job.status == "funded":
         return job
 
-    if paypal_escrow.uses_paypal(job) or current_rail() == "paypal":
+    rail = current_rail()
+    if rail == "none":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Payments are not configured on this deployment.",
+        )
+    if rail == "kora":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Kora payment collection is not enabled on this endpoint yet.",
+        )
+
+    if paypal_escrow.uses_paypal(job) or rail == "paypal":
         # PayPal escrow is funded by approving a checkout, not by a single call.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -897,6 +909,17 @@ async def paypal_checkout_route(
     to ``approval_url``; PayPal brings them back and ``/paypal/capture`` moves the
     money into escrow. Nothing is charged until the client approves in PayPal.
     """
+    if current_rail() == "none":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Payments are not configured on this deployment.",
+        )
+    if current_rail() != "paypal":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="PayPal checkout is only available on the PayPal rail.",
+        )
+
     job = await get_job_by_id(db, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -1027,6 +1050,12 @@ async def release_job_route(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    if current_rail() == "none":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Payments are not configured on this deployment. Use POST /jobs/{id}/complete to complete an unfunded job.",
+        )
+
     job = await get_job_by_id(db, job_id)
     if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
@@ -1155,22 +1184,31 @@ async def submit_work_route(
         raise HTTPException(status_code=404, detail="Job not found")
     if job.provider_id != current_user.id:
         raise HTTPException(status_code=403, detail="Only the provider can submit work")
-    if job.status not in ("funded", "in_progress"):
+    rail = current_rail()
+    allowed_statuses = ("assigned", "funded", "in_progress") if rail == "none" else ("funded", "in_progress")
+    if job.status not in allowed_statuses:
         raise HTTPException(status_code=400, detail="Job must be funded or in progress before submitting work")
 
     now = datetime.now(timezone.utc)
+    was_unfunded = job.status == "assigned" and rail == "none"
     job.status = "in_progress"
     job.work_submitted_at = now
-    job.auto_release_at = now + timedelta(seconds=settings.AUTO_RELEASE_SECONDS)
+    if not was_unfunded:
+        job.auto_release_at = now + timedelta(seconds=settings.AUTO_RELEASE_SECONDS)
     await db.commit()
     job = (await get_job_by_id(db, job.id)) or job
 
     # In-app + email notification to the client
     from ....crud.message import create_message
     from ....services.ws_manager import manager
+    completion_note = (
+        f">> {current_user.display_name or 'The provider'} marked \"{job.title}\" as complete. Please review and mark the job completed."
+        if was_unfunded
+        else f">> {current_user.display_name or 'The provider'} marked \"{job.title}\" as complete. Please review and release the escrow -- it will auto-release if no action is taken."
+    )
     auto = await create_message(
         db, job.id, current_user.id,
-        f">> {current_user.display_name or 'The provider'} marked \"{job.title}\" as complete. Please review and release the escrow -- it will auto-release if no action is taken."
+        completion_note,
     )
     await manager.broadcast_new_message(auto)
 
@@ -1192,9 +1230,48 @@ async def submit_work_route(
             to_email=client.email,
             subject=f"Work submitted for {job.title}",
             html_content=f"<p>{current_user.display_name} marked <strong>{job.title}</strong> as complete. "
-                         f"Review and release the escrow, or it will auto-release after the review window.</p>"
+                         + ("Review and mark the job completed." if was_unfunded else "Review and release the escrow, or it will auto-release after the review window.")
+                         + "</p>"
         )
     return job
+
+
+@router.post("/{job_id}/complete", response_model=JobOut)
+async def complete_job_route(
+    job_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Complete a job without moving money when no payment rail is configured."""
+    if current_rail() != "none":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Use POST /jobs/{id}/release to complete a job when a payment rail is active.",
+        )
+    job = await get_job_by_id(db, job_id)
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    if job.client_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the client can mark a job completed")
+    if job.status == "completed":
+        return job
+    if job.status not in ("assigned", "in_progress", "submitted"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Job cannot be completed from status '{job.status}'.",
+        )
+    job = await update_job_status(db, job, "completed")
+    if job.provider_id:
+        await create_notification(
+            db,
+            user_id=job.provider_id,
+            title="Job Completed",
+            message=f'"{job.title}" was marked completed by the client.',
+            link="/dashboard/activity",
+            type="job",
+        )
+    await db.commit()
+    return (await get_job_by_id(db, job.id)) or job
 
 @router.post("/{job_id}/cancel", response_model=JobOut)
 async def cancel_job_route(
@@ -1432,7 +1509,19 @@ async def fund_job_milestone(
     if milestone.status != "pending":
         raise HTTPException(status_code=400, detail=f"Cannot fund milestone with status '{milestone.status}'")
 
-    if paypal_escrow.uses_paypal(job) or current_rail() == "paypal":
+    rail = current_rail()
+    if rail == "none":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Payments are not configured on this deployment.",
+        )
+    if rail == "kora":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Kora milestone payment is not enabled on this endpoint yet.",
+        )
+
+    if paypal_escrow.uses_paypal(job) or rail == "paypal":
         # PayPal milestones are funded by approving a PayPal checkout, which this
         # JSON endpoint can't do — point the caller at the checkout route.
         raise HTTPException(

@@ -99,3 +99,112 @@ def test_no_column_in_the_schema_has_a_callable_default_the_migration_would_chok
            if c.default is not None and c.default.is_callable and not c.primary_key
            and c.name in ("payment_rail", "frontend_origin")]
     assert bad == []
+
+
+async def test_none_rail_agent_tools_refuse_without_crashing():
+    """On rail='none', agent payment tools explain payments are not configured."""
+    from types import SimpleNamespace
+    import uuid
+    from app.services import agent_tools
+
+    fake_user = SimpleNamespace(id=uuid.uuid4(), paypal_email=None, wallet_public_key=None)
+    token = rail.set_request_rail("none")
+    try:
+        wallet_res = await agent_tools._tool_get_wallet(None, fake_user, {})
+        assert wallet_res["ok"] is True
+        assert wallet_res["rail"] == "none"
+        assert wallet_res["payment_configured"] is False
+
+        fund_res = await agent_tools._tool_prepare_escrow_payment(None, fake_user, {"job_id": str(uuid.uuid4())})
+        assert fund_res["ok"] is False
+        assert "not configured" in fund_res["error"].lower()
+
+        status_res = await agent_tools._tool_payment_status(None, fake_user, {"job_id": str(uuid.uuid4())})
+        assert status_res["ok"] is False
+        assert "not configured" in status_res["error"].lower()
+    finally:
+        rail.reset_request_rail(token)
+
+
+async def test_none_rail_public_config_disables_all_payment_features(all_rails):
+    import httpx
+    from app.main import app
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        r = await c.get("/api/v1/config/public", headers={"X-Payment-Rail": "none"})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["payment_rail"] == "none"
+        assert body["kora"]["enabled"] is False
+        assert body["kora"]["public_key"] is None
+        assert all(v is False for v in body["features"].values())
+
+
+async def test_none_rail_job_endpoints_refuse_payment_and_allow_completion(monkeypatch):
+    """On rail='none', /fund and /release return 503 while /complete marks an assigned job completed."""
+    from types import SimpleNamespace
+    import uuid
+    from unittest.mock import AsyncMock
+    import httpx
+    from app.main import app
+    from app.core.dependencies import get_current_user, get_db
+    from app.api.v1.endpoints import jobs as jobs_ep
+
+    client_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    job_id = uuid.uuid4()
+    fake_client = SimpleNamespace(id=client_id, display_name="Client", email="c@example.com")
+    fake_job = SimpleNamespace(
+        id=job_id,
+        client_id=client_id,
+        provider_id=provider_id,
+        title="Fix sink",
+        description="Leak",
+        status="assigned",
+        price=5000,
+        min_price=None,
+        max_price=None,
+        latitude=6.5,
+        longitude=3.4,
+        escrow_address=None,
+        milestones=[],
+        created_at="2026-12-10T12:00:00Z",
+        updated_at=None,
+        image_url=None,
+        work_submitted_at=None,
+        auto_release_at=None,
+        payment_rail=None,
+        payment_state="unfunded",
+        paypal_amount=None,
+        paypal_payout_status=None,
+        applications_count=0,
+        distance_km=None,
+        service_listing_id=None,
+        category_id=None,
+    )
+
+    fake_db = AsyncMock()
+    monkeypatch.setattr(jobs_ep, "get_job_by_id", AsyncMock(return_value=fake_job))
+    async def _fake_update_status(_db, job, new_status):
+        job.status = new_status
+        return job
+    monkeypatch.setattr(jobs_ep, "update_job_status", _fake_update_status)
+    monkeypatch.setattr(jobs_ep, "create_notification", AsyncMock())
+
+    app.dependency_overrides[get_current_user] = lambda: fake_client
+    app.dependency_overrides[get_db] = lambda: fake_db
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+            fund_resp = await c.post(f"/api/v1/jobs/{job_id}/fund", headers={"X-Payment-Rail": "none"})
+            assert fund_resp.status_code == 503
+            assert "not configured" in fund_resp.json()["detail"].lower()
+
+            rel_resp = await c.post(f"/api/v1/jobs/{job_id}/release", headers={"X-Payment-Rail": "none"})
+            assert rel_resp.status_code == 503
+            assert "not configured" in rel_resp.json()["detail"].lower()
+
+            comp_resp = await c.post(f"/api/v1/jobs/{job_id}/complete", headers={"X-Payment-Rail": "none"})
+            assert comp_resp.status_code == 200
+            assert comp_resp.json()["status"] == "completed"
+    finally:
+        app.dependency_overrides.clear()

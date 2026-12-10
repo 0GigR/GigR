@@ -46,6 +46,7 @@ import { startPayPalCheckout, redirectToPayPal } from '@/lib/paypal'
 import { MilestonesManager } from '@/components/MilestonesManager'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { NoRailPaymentButton } from '@/components/NoRailPaymentButton'
 
 type Job = components['schemas']['JobOut']
 type Message = components['schemas']['MessageOut']
@@ -457,11 +458,14 @@ export default function MessagesPage() {
     onError: (err: any) => toast.error(extractError(err, 'Failed to release payment')),
   })
 
-  // Which rail funds escrow: PayPal approval redirect, or the on-chain Solana call.
-  const { isPayPal } = useRail()
+  // Which rail funds escrow: PayPal approval redirect, Kora, Solana, or none.
+  const { isPayPal, isNone, isSolana } = useRail()
 
   const fundEscrowMutation = useMutation({
     mutationFn: async (jobId: string) => {
+      if (isNone) {
+        throw new Error('Payments are not configured on this build.')
+      }
       if (isPayPal) {
         // The client approves on PayPal, then returns to /dashboard/paypal/return
         // where the order is captured into escrow.
@@ -480,7 +484,7 @@ export default function MessagesPage() {
       if (selectedJob?.id) {
         api.get(`/jobs/${selectedJob.id}`).then((jobRes) => setSelectedJob(jobRes.data)).catch(() => {})
       }
-      toast.success('Escrow funded on Solana!')
+      toast.success(isSolana ? 'Escrow funded on Solana!' : 'Escrow funded!')
     },
     onError: (err: any) => toast.error(extractError(err, 'Failed to fund escrow')),
   })
@@ -858,20 +862,24 @@ export default function MessagesPage() {
 
                         {/* Client: Fund escrow */}
                         {isClient && (selectedJob.status === 'open' || selectedJob.status === 'assigned') && (
-                          <Button
-                            size="sm"
-                            onClick={() => fundEscrowMutation.mutate(selectedJob.id)}
-                            disabled={fundEscrowMutation.isPending}
-                            className="bg-black hover:bg-gray-800 dark:hover:bg-muted text-white text-xs h-8 px-2.5 sm:px-3 rounded-xl shadow-xs"
-                          >
-                            {fundEscrowMutation.isPending ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin sm:mr-1" />
-                            ) : (
-                              <ShieldCheck className="w-3.5 h-3.5 sm:mr-1 text-emerald-400" />
-                            )}
-                            <span className="hidden sm:inline">Fund Escrow</span>
-                            <span className="sm:hidden">Fund</span>
-                          </Button>
+                          isNone ? (
+                            <NoRailPaymentButton label="Fund Escrow" />
+                          ) : (
+                            <Button
+                              size="sm"
+                              onClick={() => fundEscrowMutation.mutate(selectedJob.id)}
+                              disabled={fundEscrowMutation.isPending}
+                              className="bg-black hover:bg-gray-800 dark:hover:bg-muted text-white text-xs h-8 px-2.5 sm:px-3 rounded-xl shadow-xs"
+                            >
+                              {fundEscrowMutation.isPending ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin sm:mr-1" />
+                              ) : (
+                                <ShieldCheck className="w-3.5 h-3.5 sm:mr-1 text-emerald-400" />
+                              )}
+                              <span className="hidden sm:inline">Fund Escrow</span>
+                              <span className="sm:hidden">Fund</span>
+                            </Button>
+                          )
                         )}
 
                         {renderStatusBadge(selectedJob.status)}
@@ -886,7 +894,8 @@ export default function MessagesPage() {
                     <div className="flex items-center gap-2">
                       {selectedJob.status === 'funded' ? (
                         <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-                          <ShieldCheck className="w-3.5 h-3.5" /> {isPayPal ? 'Escrow Funded · PayPal' : 'Escrow Secured · Solana'}
+                          <ShieldCheck className="w-3.5 h-3.5" />{' '}
+                          {isPayPal ? 'Escrow Funded · PayPal' : isSolana ? 'Escrow Secured · Solana' : 'Escrow Funded'}
                         </span>
                       ) : selectedJob.status === 'in_progress' ? (
                         <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">

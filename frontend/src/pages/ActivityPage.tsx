@@ -44,6 +44,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { ImageViewer } from '@/components/ImageViewer'
 import ChatMessageContent from '@/components/ChatMessageContent'
 import { EmptyState } from '@/components/EmptyState'
+import { NoRailPaymentButton } from '@/components/NoRailPaymentButton'
 import { processImageFile } from '@/lib/imageUtils'
 import { motion } from 'framer-motion'
 
@@ -64,7 +65,7 @@ function useUserInfo(userId: string | undefined) {
   })
 }
 
-function ActivityJobCard({ job, tab, onOpenContractRoom, onFund, onSubmitWork, onAccept, onCancel, onVouch, onLightbox, onDispute, onRate, fundPending, submitPending, acceptPending, cancelPending, vouchPending, vouched, rated }: any) {
+function ActivityJobCard({ job, tab, onOpenContractRoom, onFund, onSubmitWork, onAccept, onComplete, onCancel, onVouch, onLightbox, onDispute, onRate, fundPending, submitPending, acceptPending, completePending, cancelPending, vouchPending, vouched, rated, isNoneRail }: any) {
   const { user } = useAuthStore()
   
   // Determine counterpart ID
@@ -123,20 +124,35 @@ function ActivityJobCard({ job, tab, onOpenContractRoom, onFund, onSubmitWork, o
             <MessageCircle className="w-3 h-3 mr-1" /> Contract Room
           </Button>
           {tab === 'clienting' && job.status === 'assigned' && (
-            <Button size="sm" onClick={() => onFund({ type: 'fund', jobId: job.id, title: job.title })} className="bg-green-600 text-white" disabled={fundPending}>
-              {fundPending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Shield className="w-3 h-3 mr-1" />} Fund
-            </Button>
+            isNoneRail ? (
+              <>
+                <NoRailPaymentButton label="Fund" />
+                <Button size="sm" onClick={() => onComplete(job.id)} className="bg-emerald-600 text-white" disabled={completePending}>
+                  <CheckCircle className="w-3 h-3 mr-1" /> Mark Complete
+                </Button>
+              </>
+            ) : (
+              <Button size="sm" onClick={() => onFund({ type: 'fund', jobId: job.id, title: job.title })} className="bg-green-600 text-white" disabled={fundPending}>
+                {fundPending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Shield className="w-3 h-3 mr-1" />} Fund
+              </Button>
+            )
           )}
-          {tab === 'providing' && job.status === 'funded' && (
+          {tab === 'providing' && (job.status === 'funded' || (isNoneRail && job.status === 'assigned')) && (
             <Button size="sm" onClick={() => onSubmitWork({ type: 'submit', jobId: job.id, title: job.title })} className="bg-purple-600 text-white" disabled={submitPending}>
               {submitPending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <CheckCircle className="w-3 h-3 mr-1" />} Submit Work
             </Button>
           )}
           {tab === 'clienting' && (job.status === 'funded' || job.status === 'in_progress') && (
             <>
-              <Button size="sm" onClick={() => onAccept({ type: 'release', jobId: job.id, title: job.title })} className="bg-black text-white" disabled={acceptPending}>
-                <CheckCircle className="w-3 h-3 mr-1" /> Accept & Pay
-              </Button>
+              {isNoneRail ? (
+                <Button size="sm" onClick={() => onComplete(job.id)} className="bg-emerald-600 text-white" disabled={completePending}>
+                  <CheckCircle className="w-3 h-3 mr-1" /> Mark Complete
+                </Button>
+              ) : (
+                <Button size="sm" onClick={() => onAccept({ type: 'release', jobId: job.id, title: job.title })} className="bg-black text-white" disabled={acceptPending}>
+                  <CheckCircle className="w-3 h-3 mr-1" /> Accept & Pay
+                </Button>
+              )}
               <Button size="sm" variant="outline" onClick={() => onDispute(job.id)} className="text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-400">
                 <Flag className="w-3 h-3 mr-1" /> Dispute
               </Button>
@@ -450,11 +466,14 @@ export default function ActivityPage() {
   })
 
   // Mutations
-  // Which rail funds escrow: PayPal approval redirect, or the on-chain Solana call.
-  const { isPayPal } = useRail()
+  // Which rail funds escrow: PayPal approval redirect, Kora, Solana, or none.
+  const { isPayPal, isNone, isKora, isSolana } = useRail()
 
   const fundMutation = useMutation({
     mutationFn: async (jobId: string) => {
+      if (isNone) {
+        throw new Error('Payments are not configured on this build.')
+      }
       if (isPayPal) {
         // Create a PayPal order; the client approves it on PayPal, then returns
         // to /dashboard/paypal/return where it's captured into escrow.
@@ -470,7 +489,7 @@ export default function ActivityPage() {
         return
       }
       queryClient.invalidateQueries({ queryKey: ['myActivity'] })
-      toast.success('Escrow funded on Solana!')
+      toast.success(isSolana ? 'Escrow funded on Solana!' : 'Escrow funded!')
     },
     onError: (err: any) => toast.error(extractError(err, 'Funding failed')),
   })
@@ -484,6 +503,17 @@ export default function ActivityPage() {
       toast.success('Payment released!')
     },
     onError: (err: any) => toast.error(extractError(err, 'Release failed')),
+  })
+
+  const completeMutation = useMutation({
+    mutationFn: async (jobId: string) => {
+      await api.post(`/jobs/${jobId}/complete`)
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['myActivity'] })
+      toast.success('Job marked as completed!')
+    },
+    onError: (err: any) => toast.error(extractError(err, 'Could not complete job')),
   })
 
   const submitWorkMutation = useMutation({
@@ -504,8 +534,14 @@ export default function ActivityPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['myActivity'] })
       queryClient.invalidateQueries({ queryKey: ['myVouchJobIds'] })
-      toast.success(isPayPal ? 'Vouch recorded — verified by the PayPal payout.' : 'Vouch recorded – cNFT minting...')
-      if (!isPayPal) setTimeout(() => {
+      toast.success(
+        isPayPal
+          ? 'Vouch recorded — verified by the PayPal payout.'
+          : isSolana
+          ? 'Vouch recorded – cNFT minting...'
+          : 'Vouch recorded.',
+      )
+      if (isSolana) setTimeout(() => {
         queryClient.invalidateQueries({ queryKey: ['myActivity'] })
         queryClient.invalidateQueries({ queryKey: ['myVouchJobIds'] })
         toast.success('cNFT minted on Solana!', { id: 'cnft-minted' })
@@ -804,6 +840,9 @@ export default function ActivityPage() {
                       fundPending={fundMutation.isPending}
                       submitPending={submitWorkMutation.isPending}
                       acceptPending={releaseMutation.isPending}
+                      onComplete={(id: string) => completeMutation.mutate(id)}
+                      completePending={completeMutation.isPending}
+                      isNoneRail={isNone}
                       vouchPending={vouchMutation.isPending}
                       vouched={vouchedJobIds.has(job.id)}
                       rated={ratedJobIds.has(job.id)}
@@ -1102,12 +1141,20 @@ export default function ActivityPage() {
         }
         description={
           confirmAction?.type === 'fund'
-            ? (isPayPal
+            ? (isNone
+              ? 'Payments are not configured on this build.'
+              : isPayPal
               ? `Fund "${confirmAction?.title}" through PayPal? You'll approve the payment on PayPal and it is held in escrow until you release it.`
+              : isKora
+              ? `Fund "${confirmAction?.title}" via NGN escrow?`
               : `Are you sure you want to fund "${confirmAction?.title}"? USDC will be locked in a smart contract.`)
             : confirmAction?.type === 'release'
-            ? (isPayPal
+            ? (isNone
+              ? 'Payments are not configured on this build.'
+              : isPayPal
               ? `Release payment for "${confirmAction?.title}"? The held funds will be sent to the provider's PayPal account.`
+              : isKora
+              ? `Release payment for "${confirmAction?.title}" to the provider?`
               : `Are you sure you want to release payment for "${confirmAction?.title}"? This will transfer USDC to the provider.`)
             : confirmAction?.type === 'submit'
             ? `Submit work for "${confirmAction?.title}"? The client will be notified and auto-release will start.`

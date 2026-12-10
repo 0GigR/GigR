@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { CheckCircle, Clock, Plus, ShieldCheck, Loader2, ChevronDown, ChevronUp, Globe, Copy, ArrowRight } from 'lucide-react'
 import api, { extractError } from '@/lib/api'
 import { useRail } from '@/lib/config'
+import { NoRailPaymentButton } from '@/components/NoRailPaymentButton'
 import { isFeatureEnabled } from '@/lib/featureFlags'
 import { startMilestoneCheckout, redirectToPayPal } from '@/lib/paypal'
 import { fmtPrice, useCurrencyStore } from '@/store/currencyStore'
@@ -66,7 +67,7 @@ export function MilestonesManager({
 }: MilestonesManagerProps) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const { isPayPal } = useRail()
+  const { isPayPal, isNone } = useRail()
 
   const [showAddForm, setShowAddForm] = useState(false)
   const [newTitle, setNewTitle] = useState('')
@@ -523,15 +524,19 @@ export function MilestonesManager({
                       {/* Client: Fund Pending Milestone */}
                       {isClient && isPending && isJobActive && (
                         <div className="flex items-center gap-1.5">
-                          <Button
-                            size="sm"
-                            className="h-7 text-xs bg-black text-white hover:bg-gray-800 dark:bg-white dark:text-black dark:hover:bg-gray-200"
-                            onClick={() => fundMilestoneMutation.mutate(m.id)}
-                            disabled={fundMilestoneMutation.isPending}
-                          >
-                            {fundMilestoneMutation.isPending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <ShieldCheck className="w-3 h-3 mr-1 text-emerald-400" />}
-                            Fund Milestone
-                          </Button>
+                          {isNone ? (
+                            <NoRailPaymentButton label="Fund Milestone" />
+                          ) : (
+                            <Button
+                              size="sm"
+                              className="h-7 text-xs bg-black text-white hover:bg-gray-800 dark:bg-white dark:text-black dark:hover:bg-gray-200"
+                              onClick={() => fundMilestoneMutation.mutate(m.id)}
+                              disabled={fundMilestoneMutation.isPending}
+                            >
+                              {fundMilestoneMutation.isPending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <ShieldCheck className="w-3 h-3 mr-1 text-emerald-400" />}
+                              Fund Milestone
+                            </Button>
+                          )}
 
                           {auroraEnabled && (
                             <Button

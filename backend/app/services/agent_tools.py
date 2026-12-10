@@ -384,7 +384,22 @@ async def _tool_get_wallet(db: AsyncSession, user: User, args: Dict[str, Any]) -
     from ..core.config import settings
 
     from ..core.rail import current_rail
-    if current_rail() == "paypal":
+    rail = current_rail()
+    if rail == "none":
+        return {
+            "ok": True,
+            "rail": "none",
+            "payment_configured": False,
+            "note": "Payments are not configured on this deployment. You can still post jobs, apply, and complete work.",
+        }
+    if rail == "kora":
+        return {
+            "ok": True,
+            "rail": "kora",
+            "currency": "NGN",
+            "note": "Payments run on the Kora NGN rail.",
+        }
+    if rail == "paypal":
         return {
             "ok": True,
             "rail": "paypal",
@@ -458,7 +473,12 @@ async def _tool_prepare_escrow_payment(db: AsyncSession, user: User, args: Dict[
     from . import paypal_escrow
 
     from ..core.rail import current_rail
-    if current_rail() != "paypal":
+    rail = current_rail()
+    if rail == "none":
+        return _error("Payments are not configured on this deployment, so escrow cannot be funded.")
+    if rail == "kora":
+        return _error("Kora checkout is not configured on this tool yet.")
+    if rail != "paypal":
         return _error("PayPal payments are not the active rail on this deployment")
 
     job, err = await _owned_job(db, user, args, as_client=True)
@@ -555,7 +575,11 @@ async def _prepare_milestone_payment(db: AsyncSession, user: User, job: Any, mil
 
 
 async def _tool_payment_status(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..core.rail import current_rail
     from . import paypal_escrow
+
+    if current_rail() == "none":
+        return _error("Payments are not configured on this deployment, so there is no payment status to check.")
 
     job, err = await _owned_job(db, user, args, as_client=False)
     if err:

@@ -79,7 +79,7 @@ async def get_my_balance(current_user: User = Depends(get_current_user)):
     if current_rail() != "solana":
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Wallet balances only exist on the Solana rail. Payments run through PayPal.",
+            detail="Wallet balances only exist on the Solana rail.",
         )
 
     USDC_MINT = settings.USDC_MINT_DEVNET

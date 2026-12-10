@@ -116,7 +116,7 @@ export default function ProfilePage() {
   })
 
   // Which payment rail is live: wallet/USDC UI only exists on the Solana rail.
-  const { isSolana } = useRail()
+  const { isSolana, isPayPal, isNone, isKora } = useRail()
 
   const { data: walletInfo } = useQuery<{ wallet_public_key: string }>({
     queryKey: ['wallet'],
@@ -427,7 +427,17 @@ export default function ProfilePage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          {!isSolana && <PayoutAccountCard />}
+          {isPayPal && <PayoutAccountCard />}
+          {isNone && (
+            <p className="text-sm text-gray-600 dark:text-muted-foreground rounded-lg border border-dashed border-gray-200 dark:border-border p-3">
+              No payment rail is configured on this build. Job posting, applying, and completion remain available.
+            </p>
+          )}
+          {isKora && (
+            <p className="text-sm text-gray-600 dark:text-muted-foreground rounded-lg border border-gray-200 dark:border-border p-3">
+              NGN payments run on the active payment rail.
+            </p>
+          )}
           {isSolana && <p className="text-sm text-gray-500 dark:text-muted-foreground">Your invisible on‑chain identity — powered by Solana</p>}
           {isSolana && (walletInfo?.wallet_public_key ? (
             <div className="bg-gray-50 dark:bg-background rounded-lg p-3 flex items-center justify-between">

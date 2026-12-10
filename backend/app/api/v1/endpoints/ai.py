@@ -1692,7 +1692,16 @@ async def _handle_payment(task: AgentTask, db: AsyncSession) -> Dict[str, Any]:
     # PayPal rail: do all the legwork — create the checkout — and hand the human
     # a one-tap approval link. The charge still needs their approval in PayPal.
     from ....core.rail import current_rail as _current_rail
-    if _current_rail() == "paypal" and job.status == "assigned" and job.provider_id:
+    rail_now = _current_rail()
+    if rail_now == "none":
+        await _log(
+            db,
+            task.id,
+            "warning",
+            "Payments are not configured on this deployment, so escrow cannot be funded.",
+        )
+        return {"status": "not_configured", "payment_moved": False, "job_id": str(job.id)}
+    if rail_now == "paypal" and job.status == "assigned" and job.provider_id:
         from fastapi import HTTPException as _HTTPException
         from ....crud.user import get_user_by_id as _get_user
         from ....services import paypal_escrow as _escrow
@@ -1764,7 +1773,24 @@ async def _handle_check_wallet(task: AgentTask, db: AsyncSession) -> Dict[str, A
     current_user = user_res.scalar_one_or_none()
 
     from ....core.rail import current_rail as _current_rail
-    if _current_rail() == "paypal":
+    rail_now = _current_rail()
+    if rail_now == "none":
+        await _log(
+            db,
+            task.id,
+            "info",
+            "Payments are not configured on this deployment. Jobs can still be posted, assigned, and completed.",
+        )
+        return {"rail": "none", "payment_configured": False}
+    if rail_now == "kora":
+        await _log(
+            db,
+            task.id,
+            "info",
+            "Payments run on the Kora NGN rail.",
+        )
+        return {"rail": "kora"}
+    if rail_now == "paypal":
         linked = bool(current_user and current_user.paypal_email)
         await _log(
             db,
