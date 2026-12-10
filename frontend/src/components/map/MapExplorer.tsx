@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { Briefcase, Wrench, MapPin, Sparkles, X, ExternalLink } from 'lucide-react'
+import { Briefcase, Wrench, MapPin, Sparkles, X, ExternalLink, Bot, Send } from 'lucide-react'
 import { fmtPrice } from '@/store/currencyStore'
 import { NeighborhoodMap, type MapPoint } from '@/components/NeighborhoodMap'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
@@ -47,6 +47,8 @@ export function MapExplorer({
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId)
   const [showHeat, setShowHeat] = useState(false)
   const [reticlePoint, setReticlePoint] = useState<MapPoint | null>(null)
+  const [agentPrompt, setAgentPrompt] = useState('')
+  const [submittingPrompt, setSubmittingPrompt] = useState(false)
   const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({})
 
   useEffect(() => {
@@ -59,15 +61,57 @@ export function MapExplorer({
     }
   }, [initialSelectedId])
 
-  const { isAgentSearching, activeSearchQuery, agentMarkers, hasAgentResults, clearAgentPins } =
-    useAgentMapSync()
+  const {
+    isAgentSearching,
+    activeSearchQuery,
+    agentMarkers,
+    activeTaskId,
+    activeTaskQuery,
+    hasAgentResults,
+    clearAgentPins,
+  } = useAgentMapSync()
+
+  const agentMapPoints = useMemo<MapPoint[]>(() => {
+    if (!hasAgentResults) return []
+    return agentMarkers.map((m) => ({
+      id: m.id,
+      kind: m.kind,
+      lat: isValidCoordinatePair(m.latitude, m.longitude) ? m.latitude : null,
+      lng: isValidCoordinatePair(m.latitude, m.longitude) ? m.longitude : null,
+      coordinateSource: isValidCoordinatePair(m.latitude, m.longitude) ? 'listing' : null,
+      title: m.title,
+      price: m.price,
+      distanceKm: m.distanceKm ?? undefined,
+    }))
+  }, [agentMarkers, hasAgentResults])
+
+  // Derive top agent match as default active selection when agent results are plotted.
+  const firstAgentPin = useMemo(
+    () => agentMapPoints.find((p) => p.lat != null && p.lng != null) ?? agentMapPoints[0] ?? null,
+    [agentMapPoints],
+  )
+  const effectiveSelectedId = selectedId ?? (activeTaskId && firstAgentPin ? firstAgentPin.id : null)
+
+  const handleAgentMapSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const clean = agentPrompt.trim()
+    if (!clean || submittingPrompt) return
+    setSubmittingPrompt(true)
+    try {
+      const { submitCommand } = useAgentStore.getState()
+      await submitCommand(clean)
+      setAgentPrompt('')
+    } finally {
+      setSubmittingPrompt(false)
+    }
+  }
 
   const handleResults = useCallback((next: MapPoint[]) => setPoints(next), [])
 
   useEffect(() => {
-    if (!selectedId) return
-    itemRefs.current[selectedId]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [selectedId])
+    if (!effectiveSelectedId) return
+    itemRefs.current[effectiveSelectedId]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [effectiveSelectedId])
 
   const combinedPoints = useMemo<MapPoint[]>(() => {
     if (!hasAgentResults) return points
@@ -109,6 +153,32 @@ export function MapExplorer({
 
   return (
     <div className="space-y-3">
+      {/* Inline agentic map bar: type what you need and the agent plots results right onto the map */}
+      <form
+        onSubmit={handleAgentMapSubmit}
+        className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 rounded-2xl border border-gray-200 dark:border-border bg-white dark:bg-card p-2 shadow-sm focus-within:ring-2 focus-within:ring-indigo-500/35"
+      >
+        <div className="flex items-center gap-2.5 flex-1 px-2.5 py-1 min-w-0">
+          <Bot className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+          <input
+            type="text"
+            value={agentPrompt}
+            onChange={(e) => setAgentPrompt(e.target.value)}
+            placeholder="Ask Gigr agent to place help on the map (e.g. plumber near me)..."
+            aria-label="Ask Gigr agent on the map"
+            className="w-full bg-transparent text-sm text-gray-900 dark:text-foreground placeholder:text-gray-400 focus:outline-none"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={submittingPrompt || !agentPrompt.trim()}
+          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-black dark:bg-white text-white dark:text-black px-4 text-xs font-semibold hover:opacity-90 transition-opacity disabled:opacity-50 shrink-0"
+        >
+          <Send className="w-3.5 h-3.5" />
+          {submittingPrompt || isAgentSearching ? 'Searching…' : 'Plot on Map'}
+        </button>
+      </form>
+
       {/* Kind filter bar: All / Jobs / Services */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
@@ -162,7 +232,10 @@ export function MapExplorer({
           <div className="flex items-center gap-2 min-w-0">
             <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
             <span className="font-semibold text-white shrink-0">Assistant Search Results</span>
-            <span className="text-gray-400 truncate">({agentMarkers.length} match{agentMarkers.length === 1 ? '' : 'es'})</span>
+            <span className="text-gray-400 truncate">
+              ({agentMarkers.length} match{agentMarkers.length === 1 ? '' : 'es'}
+              {activeTaskQuery ? ` for "${activeTaskQuery}"` : ''})
+            </span>
           </div>
           <button
             type="button"
@@ -186,7 +259,8 @@ export function MapExplorer({
                 radiusKm={radiusKm}
                 onRadiusChange={onRadiusChange}
                 height={height}
-                selectedId={selectedId}
+                selectedId={effectiveSelectedId}
+                agentPins={agentMapPoints}
                 onSelect={(_kind, id) => {
                   setSelectedId(id)
                   const match = combinedPoints.find((p) => p.id === id) ?? null

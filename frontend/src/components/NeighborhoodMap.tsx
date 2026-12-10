@@ -396,6 +396,7 @@ export function NeighborhoodMap({
   kindFilter = 'all',
   showHeat = false,
   onShowHeatChange,
+  agentPins,
 }: {
   latitude: number
   longitude: number
@@ -410,6 +411,7 @@ export function NeighborhoodMap({
   kindFilter?: 'all' | 'job' | 'service'
   showHeat?: boolean
   onShowHeatChange?: (on: boolean) => void
+  agentPins?: MapPoint[]
 }) {
   const [internalRadius, setInternalRadius] = useState(10)
   const [mapActive, setMapActive] = useState(false)
@@ -537,9 +539,15 @@ export function NeighborhoodMap({
     return out
   }, [nearbyJobs, nearbyServices, owners, latitude, longitude, validCenter, radius])
 
+  const mergedPoints = useMemo(() => {
+    if (!agentPins || agentPins.length === 0) return points
+    const byId = new Set(agentPins.map((p) => p.id))
+    return [...agentPins, ...points.filter((p) => !byId.has(p.id))]
+  }, [agentPins, points])
+
   const visiblePoints = useMemo(
-    () => (kindFilter === 'all' ? points : points.filter((p) => p.kind === kindFilter)),
-    [points, kindFilter],
+    () => (kindFilter === 'all' ? mergedPoints : mergedPoints.filter((p) => p.kind === kindFilter)),
+    [mergedPoints, kindFilter],
   )
 
   const placedPoints = useMemo(
