@@ -1,7 +1,7 @@
 import { fmtPrice } from '@/store/currencyStore'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import {
-  MapContainer, TileLayer, Marker, Popup, Circle, useMap, useMapEvents,
+  MapContainer, TileLayer, Marker, Popup, Circle, ZoomControl, useMap, useMapEvents,
 } from 'react-leaflet'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -588,12 +588,14 @@ export function NeighborhoodMap({
       <MapContainer
         center={[latitude, longitude]}
         zoom={13}
+        zoomControl={false}
         scrollWheelZoom={false}
         dragging={gesturesOn}
         touchZoom={gesturesOn}
         doubleClickZoom={gesturesOn}
         className="h-full w-full"
       >
+        <ZoomControl position="topright" />
         <TileLayer
           attribution={mapConfig?.attribution ?? OSM_ATTRIBUTION}
           url={mapConfig?.tile_light_url ?? OSM_FALLBACK_TILE}
