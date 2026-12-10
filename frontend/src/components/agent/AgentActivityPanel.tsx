@@ -795,7 +795,7 @@ function AgentMessage({ log, onDialogAction, onNavigate }: {
               <AgentResultMap
                 items={logPayload.services}
                 onSelectItem={(selectedId) => onDialogAction(`select_service:${selectedId}`)}
-                onNavigateToMap={() => onNavigate('/dashboard/services?tab=map')}
+                onNavigateToMap={() => onNavigate('/dashboard/map?type=services')}
               />
             </Suspense>
             {logPayload.services.map((svc: any) => (
@@ -811,7 +811,7 @@ function AgentMessage({ log, onDialogAction, onNavigate }: {
               <AgentResultMap
                 items={logPayload.jobs}
                 onSelectItem={(selectedId) => onDialogAction(`select_job:${selectedId}`)}
-                onNavigateToMap={() => onNavigate('/dashboard/jobs?tab=map')}
+                onNavigateToMap={() => onNavigate('/dashboard/map?type=jobs')}
               />
             </Suspense>
             {logPayload.jobs.map((job: any) => (

@@ -13,6 +13,7 @@
  */
 
 import { CURRENCIES, isCurrencyCode } from '@/lib/currency'
+import { PAYMENT_RAIL, parsePaymentRail, type PaymentRail } from '@/lib/rail'
 
 export interface ToolApi {
   get<T = unknown>(url: string, params?: Record<string, unknown>): Promise<T>
@@ -211,16 +212,16 @@ export function createGigrWebMCPTools(deps: ToolDeps): WebMCPTool[] {
   const { api } = deps
   const me = () => deps.currentUser()
 
-  // Which payment rail the server runs (PayPal, or the legacy Solana escrow).
-  // Read once and remembered; if the config can't be read we assume the legacy
-  // direct-fund path, which the server answers with a clear error on PayPal.
-  let railPromise: Promise<'paypal' | 'solana'> | null = null
-  const getRail = (): Promise<'paypal' | 'solana'> => {
+  // Which payment rail the server runs (kora, paypal, solana, or none).
+  // Read once and remembered; if the config can't be read we fall back to the
+  // build-time PAYMENT_RAIL.
+  let railPromise: Promise<PaymentRail> | null = null
+  const getRail = (): Promise<PaymentRail> => {
     if (!railPromise) {
       railPromise = api
         .get<{ payment_rail?: string }>('/config/public')
-        .then((cfg) => (cfg?.payment_rail === 'paypal' ? ('paypal' as const) : ('solana' as const)))
-        .catch(() => 'solana' as const)
+        .then((cfg) => parsePaymentRail(cfg?.payment_rail))
+        .catch(() => PAYMENT_RAIL)
     }
     return railPromise
   }
@@ -634,7 +635,14 @@ export function createGigrWebMCPTools(deps: ToolDeps): WebMCPTool[] {
             return fail(`Job "${job.title}" is currently "${job.status}". Escrow can only be funded once a provider is hired (status "assigned").`)
           }
 
-          if ((await getRail()) === 'paypal') {
+          const activeRail = await getRail()
+          if (activeRail === 'none') {
+            return fail('Payments are not configured on this deployment. No payment rail is active, so escrow cannot be funded.')
+          }
+          if (activeRail === 'kora') {
+            return fail('Kora checkout is not enabled on this tool yet.')
+          }
+          if (activeRail === 'paypal') {
             if (milestoneId) {
               const checkout: any = await api.post(`/jobs/${input.job_id}/milestones/${milestoneId}/paypal/checkout`)
               deps.openUrl?.(checkout.approval_url)
@@ -701,6 +709,9 @@ export function createGigrWebMCPTools(deps: ToolDeps): WebMCPTool[] {
         if (!gate.ok) return gate
         if (!input?.job_id) return fail('job_id is required.')
         try {
+          if ((await getRail()) === 'none') {
+            return fail('Payments are not configured on this deployment, so there is no escrow or payment status to check.')
+          }
           const p: any = await api.get(`/jobs/${input.job_id}/payment`)
           const guide: Record<string, string> = {
             unfunded: 'Nothing is in escrow. If the job is assigned, call fund_escrow.',
@@ -744,6 +755,9 @@ export function createGigrWebMCPTools(deps: ToolDeps): WebMCPTool[] {
         if (!gate.ok) return gate
         if (!input?.job_id) return fail('job_id is required.')
         try {
+          if ((await getRail()) === 'none') {
+            return fail('Payments are not configured on this deployment, so there is no escrow payment to release. Mark the job completed instead.')
+          }
           const job: any = await api.get(`/jobs/${input.job_id}`)
           if (job.status === 'completed') {
             return ok({ job: summarizeJob(job), note: 'This job is already completed — payment was released.' })

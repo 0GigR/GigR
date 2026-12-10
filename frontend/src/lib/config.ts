@@ -17,6 +17,11 @@ export interface AppConfig {
   payment_rail: PaymentRail
   default_rail?: PaymentRail
   available_rails?: PaymentRail[]
+  kora?: {
+    enabled: boolean
+    public_key?: string | null
+    currency?: string
+  }
   paypal: {
     enabled: boolean
     env: 'sandbox' | 'live'
@@ -27,6 +32,7 @@ export interface AppConfig {
     wallet: boolean
     onchain_vouches: boolean
     paypal_checkout: boolean
+    kora_checkout?: boolean
   }
 }
 
@@ -49,10 +55,13 @@ export function useRail() {
   const rails: PaymentRail[] = data?.available_rails ?? []
   return {
     rail,
+    isKora: rail === 'kora',
+    isNone: rail === 'none',
     isPayPal: rail === 'paypal',
     isSolana: rail === 'solana',
-    /** False when the backend has no credentials for this build's rail. */
-    railConfigured: isLoading || rails.length === 0 || rails.includes(rail),
+    /** False when rail is 'none' or when the backend has no credentials for this build's rail. */
+    railConfigured: rail !== 'none' && (isLoading || rails.length === 0 || rails.includes(rail)),
+    koraEnabled: rail === 'kora' && (data?.kora?.enabled ?? false),
     paypalEnabled: data?.paypal.enabled ?? false,
     paypalEnv: data?.paypal.env ?? 'sandbox',
     feePercent: data?.paypal.fee_percent ?? 0,

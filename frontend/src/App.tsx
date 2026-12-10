@@ -51,6 +51,7 @@ const HomePage = lazyWithRetry(() => import('@/pages/HomePage'))
 const JobsPage = lazyWithRetry(() => import('@/pages/JobsPage'))
 const ServicesPage = lazyWithRetry(() => import('@/pages/ServicesPage'))
 const ServiceDetailPage = lazyWithRetry(() => import('@/pages/ServiceDetailPage'))
+const MapPage = lazyWithRetry(() => import('@/pages/MapPage'))
 const ActivityPage = lazyWithRetry(() => import('@/pages/ActivityPage'))
 const MessagesPage = lazyWithRetry(() => import('@/pages/MessagesPage'))
 const DisputesPage = lazyWithRetry(() => import('@/pages/DisputesPage'))
@@ -90,6 +91,11 @@ function PageFallback() {
 // an admin-entered announcement link, an old cached URL) would otherwise show
 // a dead 404 page. Unknown /dashboard/* paths bounce to the dashboard home
 // instead; genuinely unknown public paths still get the real 404 page.
+function MapRedirect() {
+  const location = useLocation()
+  return <Navigate to={`/dashboard/map${location.search}`} replace />
+}
+
 function CatchAll() {
   const location = useLocation()
   if (location.pathname.startsWith('/dashboard')) {
@@ -157,6 +163,7 @@ function App() {
               <Route path="jobs" element={<JobsPage />} />
               <Route path="services" element={<ServicesPage />} />
               <Route path="services/:id" element={<ServiceDetailPage />} />
+              <Route path="map" element={<MapPage />} />
               <Route path="activity" element={<ActivityPage />} />
               <Route path="paypal/return" element={<PayPalReturnPage />} />
               <Route path="payments" element={<PaymentsPage />} />
@@ -172,6 +179,7 @@ function App() {
             </Route>
 
             {/* Public portfolio routes — open to guests, shared links, and web bots */}
+            <Route path="/map" element={<MapRedirect />} />
             <Route path="/profile/:userId" element={<Suspense fallback={<PageFallback />}><PublicProfilePage /></Suspense>} />
             <Route path="/user/:userId" element={<Suspense fallback={<PageFallback />}><PublicProfilePage /></Suspense>} />
             {/* Catch-all 404 Route — dashboard unknowns bounce home */}

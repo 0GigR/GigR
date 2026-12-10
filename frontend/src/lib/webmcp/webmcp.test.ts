@@ -316,7 +316,7 @@ describe('scroll_into_view', () => {
 describe('fund_escrow / release_escrow', () => {
   it('funds only an assigned (hired) job', async () => {
     const { api, calls } = makeApi({
-      onGet: () => ASSIGNED_JOB,
+      onGet: (url) => (url === '/config/public' ? { payment_rail: 'solana' } : ASSIGNED_JOB),
       onPost: (url) => (url.endsWith('/fund') ? { ...ASSIGNED_JOB, status: 'funded' } : ASSIGNED_JOB),
     })
     const tools = createGigrWebMCPTools({ api, currentUser: loggedInState(USER).currentUser })
@@ -445,6 +445,54 @@ describe('PayPal rail: agentic checkout', () => {
     expect((await run(signedOut, 'get_payment_status', { job_id: 'job-1' })).ok).toBe(false)
     const signedIn = createGigrWebMCPTools({ api, currentUser: loggedInState(USER).currentUser })
     expect((await run(signedIn, 'get_payment_status', {})).error).toMatch(/job_id/)
+  })
+})
+
+describe('none rail: agent payment tools refuse cleanly', () => {
+  const NONE_CONFIG = { payment_rail: 'none' }
+
+  function noneApi(job: unknown = ASSIGNED_JOB) {
+    return makeApi({
+      onGet: (url) => (url === '/config/public' ? NONE_CONFIG : job),
+    })
+  }
+
+  it('fund_escrow refuses with a plain sentence and posts nothing', async () => {
+    const { api, calls } = noneApi()
+    const tools = createGigrWebMCPTools({ api, currentUser: loggedInState(USER).currentUser })
+    const res = await run(tools, 'fund_escrow', { job_id: 'job-1' })
+    expect(res.ok).toBe(false)
+    expect(res.error).toMatch(/not configured/i)
+    expect(calls.post).toEqual([])
+  })
+
+  it('get_payment_status refuses with a plain sentence when rail is none', async () => {
+    const { api } = noneApi()
+    const tools = createGigrWebMCPTools({ api, currentUser: loggedInState(USER).currentUser })
+    const res = await run(tools, 'get_payment_status', { job_id: 'job-1' })
+    expect(res.ok).toBe(false)
+    expect(res.error).toMatch(/not configured/i)
+  })
+
+  it('release_escrow refuses with a plain sentence and posts nothing when rail is none', async () => {
+    const { api, calls } = noneApi(jobWith({ status: 'in_progress' }))
+    const tools = createGigrWebMCPTools({ api, currentUser: loggedInState(USER).currentUser })
+    const res = await run(tools, 'release_escrow', { job_id: 'job-1' })
+    expect(res.ok).toBe(false)
+    expect(res.error).toMatch(/not configured/i)
+    expect(calls.post).toEqual([])
+  })
+
+  it('accept_job still succeeds when rail is none', async () => {
+    const { api, calls } = makeApi({
+      onGet: (url) => (url === '/config/public' ? NONE_CONFIG : jobWith({ status: 'requested' })),
+      onPost: (url) => (url.endsWith('/accept-request') ? jobWith({ status: 'assigned' }) : ASSIGNED_JOB),
+    })
+    const tools = createGigrWebMCPTools({ api, currentUser: loggedInState({ ...USER, id: 'u-provider' }).currentUser })
+    const res = await run(tools, 'accept_job', { job_id: 'job-1' })
+    expect(res.ok).toBe(true)
+    expect(res.job.status).toBe('assigned')
+    expect(calls.post.map((c) => c.url)).toContain('/jobs/job-1/accept-request')
   })
 })
 

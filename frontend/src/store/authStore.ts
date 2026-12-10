@@ -16,6 +16,8 @@ interface User {
   ai_enabled?: boolean
   subscription_tier?: string | null
   location_public?: boolean
+  location_lat?: number | null
+  location_lng?: number | null
   permissions?: string[] | null
   /** PayPal account released escrow is paid to (PayPal rail). */
   paypal_email?: string | null

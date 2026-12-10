@@ -17,11 +17,10 @@ import { useGeolocation } from '@/hooks/useGeolocation'
 import { useAuthStore } from '@/store/authStore'
 import { useRadiusStore } from '@/store/radiusStore'
 import UserChip from '@/components/UserChip'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   MapPin, Search, Plus, Edit, Trash2, RefreshCw, X, Send, ImagePlus, Loader2, BadgeCheck, Wrench, ChevronDown
 } from 'lucide-react'
-import { MapExplorer } from '@/components/map/MapExplorer'
 import { ImageViewer } from '@/components/ImageViewer'
 import { LocationPicker } from '@/components/LocationPicker'
 import { useInView } from 'react-intersection-observer'
@@ -158,6 +157,9 @@ function ServiceCard({ service, onEdit, onDelete, onRequest, hasRequested, isReq
             <Link to={`/dashboard/services/${service.id}`} className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline">
               View details →
             </Link>
+            <Link to={`/dashboard/map?service=${service.id}`} className="text-xs font-medium text-gray-600 dark:text-muted-foreground hover:text-black dark:hover:text-white inline-flex items-center gap-1">
+              <MapPin className="w-3 h-3" /> Map
+            </Link>
             <div className="flex items-center gap-2">
               {hasRequested && (
                 <span className="inline-flex items-center gap-1 text-xs bg-gray-100 dark:bg-muted text-gray-700 dark:text-muted-foreground px-2 py-1 rounded-full">
@@ -202,20 +204,25 @@ export default function ServicesPage() {
   const [catSearch, setCatSearch] = useState('')
   const [catSearchResults, setCatSearchResults] = useState<Category[]>([])
   const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
   const tabParam = searchParams.get('tab')
-  const [activeTab, setActiveTab] = useState<'browse' | 'mine' | 'map'>(
-    tabParam === 'map' ? 'map' : tabParam === 'mine' ? 'mine' : 'browse'
+  const [activeTab, setActiveTab] = useState<'browse' | 'mine'>(
+    tabParam === 'mine' ? 'mine' : 'browse'
   )
 
   useEffect(() => {
     const requestedTab = searchParams.get('tab')
-    if (requestedTab === 'map' || requestedTab === 'mine' || requestedTab === 'browse') {
+    if (requestedTab === 'map') {
+      navigate('/dashboard/map?type=services', { replace: true })
+      return
+    }
+    if (requestedTab === 'mine' || requestedTab === 'browse') {
       setActiveTab(requestedTab)
     }
-  }, [searchParams])
+  }, [searchParams, navigate])
   const [sortOrder, setSortOrder] = useState('nearest') // nearest, newest, price_high, price_low
   // Search radius connected to global radiusStore.
-  const { radiusKm: radius, setRadiusKm: setRadius } = useRadiusStore()
+  const { radiusKm: radius } = useRadiusStore()
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [imagePreview, setImagePreview] = useState<string | null>(null)
   const [requestingId, setRequestingId] = useState<string | null>(null)
@@ -467,8 +474,8 @@ export default function ServicesPage() {
       price: service.price ? String(service.price) : '',
       min_price: service.min_price ? String(service.min_price) : '',
       max_price: service.max_price ? String(service.max_price) : '',
-      latitude: service.latitude,
-      longitude: service.longitude,
+      latitude: service.latitude ?? latitude ?? 0,
+      longitude: service.longitude ?? longitude ?? 0,
       radius_km: String(service.radius_km),
     })
     setCatSearch('') // clear category search
@@ -515,11 +522,10 @@ export default function ServicesPage() {
           with the primary action. */}
       {/* Pinned while scrolling: on a long list the view switcher used to scroll
           away, so you had to go back to the top to change view. */}
-      <div className="sticky top-14 z-30 -mx-4 px-4 py-2 bg-white/90 dark:bg-background/90 backdrop-blur border-b border-gray-100 dark:border-border">
+      <div className="sticky top-14 z-30 -mx-4 px-4 py-2 bg-white/90 dark:bg-background/90 backdrop-blur border-b border-gray-100 dark:border-border flex flex-wrap items-center justify-between gap-2">
       <div className="inline-flex rounded-xl border border-gray-200 dark:border-border p-0.5 bg-gray-50 dark:bg-card">
         {([
           ['browse', 'Browse', Search],
-          ['map', 'Map', MapPin],
           ['mine', 'My Services', Wrench],
         ] as const).map(([value, label, Icon]) => (
           <button
@@ -538,26 +544,31 @@ export default function ServicesPage() {
           </button>
         ))}
       </div>
+      <Link
+        to="/dashboard/map?type=services"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-border text-xs font-medium text-gray-700 dark:text-foreground hover:bg-gray-50 dark:hover:bg-muted transition-colors"
+      >
+        <MapPin className="w-3.5 h-3.5" />
+        <span>Open Map</span>
+      </Link>
       </div>
 
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Services</h1>
-          <p className="text-gray-500 dark:text-muted-foreground">{activeTab === 'browse' ? 'Discover services in your neighborhood' : activeTab === 'map' ? 'See activity around you' : 'Manage your offerings'}</p>
+          <p className="text-gray-500 dark:text-muted-foreground">{activeTab === 'browse' ? 'Discover services in your neighborhood' : 'Manage your offerings'}</p>
         </div>
         <div className="flex flex-wrap gap-2 items-center">
-          {activeTab !== 'map' && (
-            <Select value={sortOrder} onValueChange={setSortOrder}>
-              <SelectTrigger className="w-[140px] bg-background border-border">
-                <SelectValue placeholder="Sort by" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="nearest">Recommended</SelectItem>
-                <SelectItem value="price_high">Price: High to Low</SelectItem>
-                <SelectItem value="price_low">Price: Low to High</SelectItem>
-              </SelectContent>
-            </Select>
-          )}
+          <Select value={sortOrder} onValueChange={setSortOrder}>
+            <SelectTrigger className="w-[140px] bg-background border-border">
+              <SelectValue placeholder="Sort by" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="nearest">Recommended</SelectItem>
+              <SelectItem value="price_high">Price: High to Low</SelectItem>
+              <SelectItem value="price_low">Price: Low to High</SelectItem>
+            </SelectContent>
+          </Select>
           <Button variant="outline" onClick={handleNearbySearch} disabled={locLoading} className="border-gray-200 dark:border-border" title="Refresh nearby search">
             <MapPin className="w-4 h-4" />
             <span className="sr-only">Refresh nearby search</span>
@@ -745,26 +756,8 @@ export default function ServicesPage() {
       )}
 
       {/* Content based on active tab */}
-      {/* No exit animation around the map: Leaflet must unmount cleanly. */}
       <>
-        {activeTab === 'map' ? (
-          <div key="map" className="animate-in fade-in duration-200">
-            {latitude && longitude ? (
-              <MapExplorer
-                latitude={latitude}
-                longitude={longitude}
-                type="services"
-                radiusKm={radius}
-                onRadiusChange={setRadius}
-              />
-            ) : (
-              <div className="text-center py-12 border border-dashed border-gray-200 dark:border-border rounded-xl bg-gray-50 dark:bg-background">
-                <MapPin className="w-10 h-10 text-gray-400 mx-auto mb-3" />
-                <p className="text-gray-500 dark:text-muted-foreground">Enable location to view the neighborhood map.</p>
-              </div>
-            )}
-          </div>
-        ) : searchResults ? (
+        {searchResults ? (
           <div key="search" className="animate-in fade-in duration-200">
             <h2 className="text-lg font-semibold mb-4">Search Results ({processedSearch!.length})</h2>
             <div className="grid gap-4 md:grid-cols-2">

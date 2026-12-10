@@ -1,12 +1,20 @@
 /**
  * Which payment rail this frontend build uses, set with VITE_PAYMENT_RAIL at
- * build time ('solana' | 'paypal'). Defaults to 'solana', the original app.
+ * build time ('kora' | 'solana' | 'paypal' | 'none'). Defaults to 'kora'.
  *
  * It is sent to the backend as `X-Payment-Rail` on every request (see lib/api),
- * so one backend serves both a Solana frontend and a PayPal frontend.
+ * and 'none' disables payments across the UI and backend while keeping job
+ * browsing and lifecycle fully operational.
  */
-export type PaymentRail = 'paypal' | 'solana'
+export type PaymentRail = 'kora' | 'solana' | 'paypal' | 'none'
 
-const raw = String(import.meta.env.VITE_PAYMENT_RAIL ?? '').trim().toLowerCase()
+const VALID_RAILS: readonly PaymentRail[] = ['kora', 'solana', 'paypal', 'none']
 
-export const PAYMENT_RAIL: PaymentRail = raw === 'paypal' ? 'paypal' : 'solana'
+export function parsePaymentRail(value: unknown): PaymentRail {
+  const cleaned = String(value ?? '').trim().toLowerCase()
+  return (VALID_RAILS as readonly string[]).includes(cleaned)
+    ? (cleaned as PaymentRail)
+    : 'kora'
+}
+
+export const PAYMENT_RAIL: PaymentRail = parsePaymentRail(import.meta.env.VITE_PAYMENT_RAIL)

@@ -13,6 +13,8 @@ class JobCreate(BaseModel):
     max_price: Optional[Decimal] = None 
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    poster_latitude: Optional[float] = None
+    poster_longitude: Optional[float] = None
     image_url: Optional[str] = None
     category_id: Optional[UUID] = None
 
@@ -30,6 +32,8 @@ class JobOut(BaseModel):
     max_price: Optional[Decimal] = None      # new
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    poster_latitude: Optional[float] = None
+    poster_longitude: Optional[float] = None
     escrow_address: Optional[str] = None
     milestones: List[MilestoneOut] = []
     created_at: datetime

@@ -126,7 +126,7 @@ function CategoryMarquee() {
 
 // ---------- Phone mockup of the live app ----------
 function PhoneMockup() {
-  const { isPayPal } = useRail()
+  const { isPayPal, isNone } = useRail()
   return (
     <div className="relative mx-auto mt-16 md:mt-20">
       {/* Floating proof chips (desktop) */}
@@ -136,7 +136,7 @@ function PhoneMockup() {
         </span>
         <div className="text-left">
           <p className="text-xs font-bold text-gray-900 dark:text-foreground">Protected payment</p>
-          <p className="text-[10px] text-gray-500 dark:text-muted-foreground">{isPayPal ? 'Held in PayPal escrow until you approve' : 'Held safely until you approve'}</p>
+          <p className="text-[10px] text-gray-500 dark:text-muted-foreground">{isPayPal ? 'Held in PayPal escrow until you approve' : isNone ? 'Agree terms with local neighbors' : 'Held safely until you approve'}</p>
         </div>
       </div>
       <div className="absolute -right-40 top-36 hidden xl:flex items-center gap-2 bg-white dark:bg-card border border-gray-200 dark:border-border rounded-2xl px-4 py-3 shadow-xl animate-[gigr-float_7s_ease-in-out_infinite]">
@@ -243,7 +243,7 @@ export default function LandingPage() {
   const scale = useTransform(scrollYProgress, [0, 0.5], [0.9, 1])
   const opacity = useTransform(scrollYProgress, [0, 0.3], [0.5, 1])
 
-  const { isPayPal } = useRail()
+  const { isPayPal, isNone } = useRail()
   const { user } = useAuthStore()
   if (user) {
     return <Navigate to="/dashboard" replace />
@@ -338,6 +338,8 @@ export default function LandingPage() {
               title: 'Payment held safely',
               desc: isPayPal
                 ? 'You approve a PayPal payment and it is held in escrow before work begins. It is never released until you inspect and approve the completed job.'
+                : isNone
+                ? 'Agree on scope and price with a nearby neighbor, track progress together, and mark the job complete when the work is done.'
                 : 'Your payment stays safely secured in escrow before work begins. It is never released until you inspect and approve the completed job.',
             },
             {
@@ -385,7 +387,7 @@ export default function LandingPage() {
           />
           <FeatureCard
             icon={Shield}
-            title={isPayPal ? 'PayPal-Backed Escrow' : 'Protected Escrow Payments'}
+            title={isPayPal ? 'PayPal-Backed Escrow' : isNone ? 'Clear Job Agreements' : 'Protected Escrow Payments'}
             description="Clients never risk paying for unfinished work, and workers never worry about unpaid invoices. Funds are protected from start to finish."
             delay={0.1}
           />

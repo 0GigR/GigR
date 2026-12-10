@@ -8,6 +8,13 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = Field(..., env="DATABASE_URL")
 
+    # ── Kora (Nigerian payments: NGN collect, verify, payout) ────────────────
+    KORA_SECRET_KEY: str = Field(default="", env="KORA_SECRET_KEY")
+    KORA_PUBLIC_KEY: str = Field(default="", env="KORA_PUBLIC_KEY")
+    # Default rail when a request carries no X-Payment-Rail header.
+    # Accepts 'kora', 'none', 'solana', or 'paypal'. Defaults to 'kora'.
+    PAYMENT_RAIL: str = Field(default="kora", env="PAYMENT_RAIL")
+
     # ── PayPal (REST API v2 Orders + Payments + v1 Payouts + Webhooks) ────────
     # Create a sandbox REST app at https://developer.paypal.com/dashboard/applications
     PAYPAL_CLIENT_ID: str = Field(default="", env="PAYPAL_CLIENT_ID")
@@ -259,6 +266,26 @@ class Settings(BaseSettings):
             raise ValueError("PAYPAL_ENV must be 'sandbox' or 'live'")
         return v
 
+    @field_validator("PAYMENT_RAIL", mode="before")
+    @classmethod
+    def _normalise_payment_rail(cls, v: object) -> str:
+        cleaned = str(v or "").strip().lower()
+        if not cleaned:
+            return "kora"
+        if cleaned not in ("kora", "solana", "paypal", "none"):
+            raise ValueError("PAYMENT_RAIL must be 'kora', 'solana', 'paypal', or 'none'")
+        return cleaned
+
+    @field_validator("KORA_SECRET_KEY", "KORA_PUBLIC_KEY", mode="before")
+    @classmethod
+    def _trim_kora_keys(cls, v: object) -> str:
+        return v.strip() if isinstance(v, str) else ""
+
+    @property
+    def kora_enabled(self) -> bool:
+        """True when Kora secret and public keys are configured."""
+        return bool(self.KORA_SECRET_KEY and self.KORA_PUBLIC_KEY)
+
     @property
     def solana_enabled(self) -> bool:
         """True when every Solana setting is present."""
@@ -272,6 +299,8 @@ class Settings(BaseSettings):
     def available_rails(self) -> list:
         """Rails a caller may choose between: each one whose settings are present."""
         rails = []
+        if self.kora_enabled:
+            rails.append("kora")
         if self.solana_enabled:
             rails.append("solana")
         if self.paypal_enabled:
@@ -282,10 +311,10 @@ class Settings(BaseSettings):
     def default_rail(self) -> str:
         """Rail for a request that doesn't say (webhooks, workers, old clients).
 
-        The rail is chosen by the frontend (``VITE_PAYMENT_RAIL``) and sent as
-        ``X-Payment-Rail``; there is deliberately no backend setting for it.
+        Accepts ``kora``, ``none``, ``solana``, and ``paypal`` via ``PAYMENT_RAIL``.
+        Defaults to ``kora``; ``none`` disables payments across the app.
         """
-        return "solana" if self.solana_enabled or not self.paypal_enabled else "paypal"
+        return self.PAYMENT_RAIL
 
     @property
     def paypal_enabled(self) -> bool:

@@ -1247,6 +1247,12 @@ export interface components {
             latitude?: number | null;
             /** Longitude */
             longitude?: number | null;
+            /** Poster Latitude */
+            poster_latitude?: number | null;
+            /** Poster Longitude */
+            poster_longitude?: number | null;
+            /** Distance Km */
+            distance_km?: number | null;
             /** Escrow Address */
             escrow_address?: string | null;
             /**
@@ -1423,9 +1429,15 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
             /** Latitude */
-            latitude: number;
+            latitude?: number | null;
             /** Longitude */
-            longitude: number;
+            longitude?: number | null;
+            /** Poster Latitude */
+            poster_latitude?: number | null;
+            /** Poster Longitude */
+            poster_longitude?: number | null;
+            /** Distance Km */
+            distance_km?: number | null;
             /** Radius Km */
             radius_km: string;
             /** Image Url */
