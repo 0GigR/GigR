@@ -77,6 +77,9 @@ const LINK_PAYPAL_STEP: Step = {
 const PAYPAL_PAYMENTS_DESC =
   'Clients pay into PayPal-backed escrow before work starts and it is only released to you when the job is done. No scams, no awkward chasing — disputes go to a real admin court.'
 
+const KORA_PAYMENTS_DESC =
+  'Clients pay NGN through the Kora modal before work starts. Money lands in Gigr\'s merchant balance and is paid out to your verified bank or mobile money account when work is approved.'
+
 const FUND_WALLET_STEP: Step = {
   icon: Wallet,
   title: 'Fund your wallet to get started',
@@ -118,7 +121,7 @@ export default function OnboardingOverlay() {
   const [currencyPick, setCurrencyPick] = useState<CurrencyCode>(() => useCurrencyStore.getState().code)
   const [currencySaving, setCurrencySaving] = useState(false)
 
-  const { isSolana, isPayPal } = useRail()
+  const { isSolana, isPayPal, isKora } = useRail()
 
   const { data: walletInfo } = useQuery<{ wallet_public_key: string }>({
     queryKey: ['wallet'],
@@ -144,11 +147,13 @@ export default function OnboardingOverlay() {
   const STEPS = useMemo(() => {
     const base = isPayPal
       ? BASE_STEPS.map((st) => (st.title === 'Payments are guaranteed' ? { ...st, desc: PAYPAL_PAYMENTS_DESC } : st))
+      : isKora
+      ? BASE_STEPS.map((st) => (st.title === 'Payments are guaranteed' ? { ...st, desc: KORA_PAYMENTS_DESC } : st))
       : BASE_STEPS
     if (needsFunding) return [...base, FUND_WALLET_STEP]
     if (needsPayPal) return [...base, LINK_PAYPAL_STEP]
     return base
-  }, [needsFunding, needsPayPal, isPayPal])
+  }, [needsFunding, needsPayPal, isPayPal, isKora])
 
   // Show unless the user has permanently opted out; if they skipped without
   // opting out, wait 7 days before asking again. The server's record wins.

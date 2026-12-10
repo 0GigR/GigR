@@ -19,9 +19,9 @@ from ....crud.job import (
 )
 from ....crud.notification import create_notification
 from ....crud.user import get_user_by_id
-from ....schemas.job import JobCreate, JobOut, JobAssign, PayPalCapture
+from ....schemas.job import JobCreate, JobOut, JobAssign, PayPalCapture, KoraCheckoutRequest
 from ....models.user import User
-from ....services import paypal_escrow
+from ....services import paypal_escrow, kora_escrow
 from ....services.solana_client import get_platform_payer, init_escrow, release_escrow, cancel_escrow
 from ....services.wallet import get_user_keypair as _get_user_keypair
 from ....services.exchange_rate import get_ngn_usd_rate
@@ -787,10 +787,10 @@ async def fund_job_route(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Payments are not configured on this deployment.",
         )
-    if rail == "kora":
+    if rail == "kora" or kora_escrow.uses_kora(job):
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Kora payment collection is not enabled on this endpoint yet.",
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Funding runs through the Kora modal checkout: POST /jobs/{id}/kora/checkout.",
         )
 
     if paypal_escrow.uses_paypal(job) or rail == "paypal":
@@ -896,6 +896,61 @@ async def fund_job_route(
         raise HTTPException(status_code=400, detail=detail)
 
     return await _mark_funded_and_return()
+
+
+def _kora_webhook_url(request: Request) -> str:
+    base = (settings.PUBLIC_BASE_URL or "").strip().rstrip("/")
+    if not base:
+        proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+        base = f"{proto}://{host}" if host else ""
+    return f"{base}/api/v1/payments/kora/webhook" if base else "/api/v1/payments/kora/webhook"
+
+
+@router.post("/{job_id}/kora/checkout")
+async def kora_checkout_route(
+    job_id: uuid.UUID,
+    request: Request,
+    body: Optional[KoraCheckoutRequest] = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Prepare Kora modal checkout parameters for a job using authoritative job.price."""
+    rail = current_rail()
+    if rail == "none":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Payments are not configured on this deployment.",
+        )
+    if rail != "kora":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Kora checkout is only available on the Kora rail.",
+        )
+
+    job = await get_job_by_id(db, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.client_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Only the client can fund")
+    if not job.provider_id:
+        raise HTTPException(status_code=400, detail="Assign a provider before funding")
+
+    provider = await get_user_by_id(db, job.provider_id)
+    if not provider:
+        raise HTTPException(status_code=404, detail="Provider not found")
+
+    submitted_amount = body.amount if body else None
+    result = await kora_escrow.start_checkout(
+        db,
+        job,
+        current_user,
+        provider,
+        submitted_amount=submitted_amount,
+        notification_url=_kora_webhook_url(request),
+    )
+    await db.commit()
+    return result
 
 
 @router.post("/{job_id}/paypal/checkout")
@@ -1005,6 +1060,49 @@ async def job_payment_route(
         .where(PaymentEvent.job_id == job.id, PaymentEvent.kind != "webhook")
         .order_by(PaymentEvent.created_at.asc())
     )).scalars().all()
+    if kora_escrow.uses_kora(job):
+        stages = await kora_escrow.milestones_of(db, job)
+        summary = kora_escrow.payment_summary(job)
+        paid_stages = [m for m in stages if m.kora_charge_ref]
+        if paid_stages:
+            if any(kora_escrow.milestone_held(m) for m in paid_stages):
+                summary["state"] = "escrowed"
+            elif any(m.status == "released" for m in paid_stages):
+                summary["state"] = "released"
+            else:
+                summary["state"] = "refunded"
+            summary["amount"] = float(sum((m.kora_amount or 0) for m in paid_stages))
+        return {
+            **summary,
+            "fee_percent": settings.PLATFORM_FEE_PERCENT,
+            "milestones": [
+                {
+                    "id": str(m.id),
+                    "title": m.title,
+                    "status": m.status,
+                    "amount_usd": None,
+                    "amount_ngn": float(m.kora_amount) if m.kora_amount is not None else float(m.amount),
+                    "payout_status": m.kora_payout_status,
+                }
+                for m in stages
+                if m.kora_reference or m.kora_charge_ref
+            ],
+            "events": [
+                {
+                    "kind": e.kind,
+                    "rail": e.rail or "kora",
+                    "paypal_id": e.paypal_id or e.kora_reference,
+                    "kora_reference": e.kora_reference,
+                    "amount": float(e.amount) if e.amount is not None else None,
+                    "currency": e.currency,
+                    "status": e.status,
+                    "detail": e.detail,
+                    "created_at": e.created_at.isoformat() if e.created_at else None,
+                }
+                for e in rows
+            ],
+        }
+
     stages = await paypal_escrow.milestones_of(db, job)
     summary = paypal_escrow.payment_summary(job)
     paid_stages = [m for m in stages if m.paypal_capture_id]
@@ -1066,6 +1164,12 @@ async def release_job_route(
     if job.status not in ("funded", "in_progress", "completed"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Job is not in a releasable state")
     if job.status == "completed":
+        return job
+
+    if kora_escrow.uses_kora(job):
+        await kora_escrow.release_to_provider(db, job, reason="client_release")
+        await db.commit()
+        await db.refresh(job)
         return job
 
     if paypal_escrow.uses_paypal(job):
@@ -1312,6 +1416,21 @@ async def cancel_job_route(
     if job.client_id != current_user.id:
         raise HTTPException(status_code=400, detail="Only client can cancel after funding")
 
+    if kora_escrow.uses_kora(job):
+        await kora_escrow.refund_to_client(db, job, reason="cancelled_by_client")
+        if job.provider_id:
+            await create_notification(
+                db,
+                user_id=job.provider_id,
+                title="Job Cancelled & Payment Refunded",
+                message=f'"{job.title}" was cancelled by the client. The held payment was refunded.',
+                link="/dashboard/activity",
+                type="cancelled",
+            )
+        await db.commit()
+        await db.refresh(job)
+        return job
+
     if paypal_escrow.uses_paypal(job):
         await paypal_escrow.refund_to_client(db, job, reason="cancelled_by_client")
         if job.provider_id:
@@ -1517,10 +1636,11 @@ async def fund_job_milestone(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Payments are not configured on this deployment.",
         )
-    if rail == "kora":
+    if rail == "kora" or kora_escrow.uses_kora(job):
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Kora milestone payment is not enabled on this endpoint yet.",
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Fund this milestone through the Kora modal checkout "
+                   f"(POST /jobs/{job_id}/milestones/{milestone_id}/kora/checkout).",
         )
 
     if paypal_escrow.uses_paypal(job) or rail == "paypal":
@@ -1602,6 +1722,54 @@ async def fund_job_milestone(
     return milestone
 
 
+@router.post("/{job_id}/milestones/{milestone_id}/kora/checkout")
+async def kora_milestone_checkout_route(
+    job_id: uuid.UUID,
+    milestone_id: uuid.UUID,
+    request: Request,
+    body: Optional[KoraCheckoutRequest] = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Prepare Kora modal checkout parameters for a milestone."""
+    rail = current_rail()
+    if rail == "none":
+        raise HTTPException(status_code=503, detail="Payments are not configured on this deployment.")
+    if rail != "kora":
+        raise HTTPException(status_code=409, detail="Kora checkout is only available on the Kora rail.")
+
+    job = await get_job_by_id(db, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.client_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Only the client can fund a milestone")
+    if not job.provider_id:
+        raise HTTPException(status_code=400, detail="Assign a provider before funding milestones")
+
+    milestone = (await db.execute(
+        select(JobMilestone).where(and_(JobMilestone.id == milestone_id, JobMilestone.job_id == job_id))
+    )).scalar_one_or_none()
+    if not milestone:
+        raise HTTPException(status_code=404, detail="Milestone not found")
+
+    provider = await get_user_by_id(db, job.provider_id)
+    if not provider:
+        raise HTTPException(status_code=404, detail="Provider not found")
+
+    submitted_amount = body.amount if body else None
+    result = await kora_escrow.start_milestone_checkout(
+        db,
+        job,
+        milestone,
+        current_user,
+        provider,
+        submitted_amount=submitted_amount,
+        notification_url=_kora_webhook_url(request),
+    )
+    await db.commit()
+    return result
+
+
 @router.post("/{job_id}/milestones/{milestone_id}/paypal/checkout")
 async def paypal_milestone_checkout_route(
     job_id: uuid.UUID,
@@ -1676,6 +1844,12 @@ async def release_job_milestone(
     if milestone.status not in ("funded", "under_review", "submitted") or not milestone.escrow_address:
         raise HTTPException(status_code=400, detail=f"Milestone is not in funded or review state (status={milestone.status})")
 
+    if milestone.kora_charge_ref:
+        await kora_escrow.release_milestone(db, job, milestone, reason="client_release")
+        await db.commit()
+        await db.refresh(milestone)
+        return milestone
+
     if milestone.paypal_capture_id:
         # Funded through PayPal: pay the provider out of the captured escrow.
         await paypal_escrow.release_milestone(db, job, milestone, reason="client_release")
@@ -1683,9 +1857,7 @@ async def release_job_milestone(
         await db.refresh(milestone)
         return milestone
 
-    if current_rail() == "paypal":
-        # A Solana-era milestone can't be settled without the on-chain config the
-        # PayPal rail doesn't load — fail clearly instead of crashing.
+    if current_rail() in ("paypal", "kora"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="This milestone was funded on Solana; switch the payment toggle to Solana to release it.",

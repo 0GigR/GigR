@@ -21,6 +21,17 @@ interface User {
   permissions?: string[] | null
   /** PayPal account released escrow is paid to (PayPal rail). */
   paypal_email?: string | null
+  /** Kora verified bank / mobile money payout fields (Kora rail). */
+  kora_payout_type?: string | null
+  kora_bank_code?: string | null
+  kora_bank_name?: string | null
+  kora_account_number?: string | null
+  kora_account_name?: string | null
+  kora_bank_country?: string | null
+  kora_currency?: string | null
+  kora_mobile_operator?: string | null
+  kora_mobile_number?: string | null
+  kora_payout_verified?: boolean
   /** Server-side UI preferences (onboarding dismissal and similar). */
   ui_settings?: Record<string, unknown> | null
 }

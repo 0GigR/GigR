@@ -68,6 +68,20 @@ class User(Base):
     # In the sandbox this is the email of a sandbox personal account.
     paypal_email = Column(String(255), nullable=True)
 
+    # Kora (formerly Korapay) payout destination & verification state.
+    # Providers must verify their bank or mobile money account before receiving payouts.
+    kora_payout_type = Column(String(20), nullable=True)  # "bank_account" | "mobile_money"
+    kora_bank_code = Column(String(32), nullable=True)
+    kora_bank_name = Column(String(120), nullable=True)
+    kora_account_number = Column(String(32), nullable=True)
+    kora_account_name = Column(String(150), nullable=True)
+    kora_bank_country = Column(String(8), nullable=True)
+    kora_currency = Column(String(8), nullable=True)
+    kora_mobile_operator = Column(String(64), nullable=True)
+    kora_mobile_number = Column(String(32), nullable=True)
+    kora_payout_verified = Column(Boolean, nullable=False, default=False, server_default="false")
+    kora_payout_verified_at = Column(DateTime(timezone=True), nullable=True)
+
     # AI feature gate — set to False to disable the agent for this user (future pro tier)
     ai_enabled = Column(Boolean, nullable=False, default=True, server_default="true")
 

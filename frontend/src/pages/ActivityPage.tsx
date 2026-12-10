@@ -5,6 +5,8 @@ import { toast } from 'sonner'
 import api, { extractError } from '@/lib/api'
 import { useRail } from '@/lib/config'
 import { startPayPalCheckout, redirectToPayPal } from '@/lib/paypal'
+import { startKoraCheckout, type KoraCheckoutInit } from '@/lib/kora'
+import { KoraCheckoutModal } from '@/components/KoraCheckoutModal'
 import { PaymentTimeline } from '@/components/PaymentTimeline'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -466,13 +468,17 @@ export default function ActivityPage() {
   })
 
   // Mutations
-  // Which rail funds escrow: PayPal approval redirect, Kora, Solana, or none.
+  // Which rail funds escrow: Kora client modal, PayPal approval redirect, Solana, or none.
   const { isPayPal, isNone, isKora, isSolana } = useRail()
+  const [koraCheckout, setKoraCheckout] = useState<{ checkout: KoraCheckoutInit; title?: string } | null>(null)
 
   const fundMutation = useMutation({
     mutationFn: async (jobId: string) => {
       if (isNone) {
         throw new Error('Payments are not configured on this build.')
+      }
+      if (isKora) {
+        return { koraCheckout: await startKoraCheckout(jobId) }
       }
       if (isPayPal) {
         // Create a PayPal order; the client approves it on PayPal, then returns
@@ -483,7 +489,11 @@ export default function ActivityPage() {
       return { checkout: null }
     },
     onSuccess: (res) => {
-      if (res?.checkout) {
+      if (isKora && res && 'koraCheckout' in res && res.koraCheckout) {
+        setKoraCheckout({ checkout: res.koraCheckout, title: contractRoomJob?.title })
+        return
+      }
+      if (res && 'checkout' in res && res.checkout) {
         toast.success('Opening PayPal to approve your payment…')
         redirectToPayPal(res.checkout)
         return
@@ -537,6 +547,8 @@ export default function ActivityPage() {
       toast.success(
         isPayPal
           ? 'Vouch recorded — verified by the PayPal payout.'
+          : isKora
+          ? 'Vouch recorded — anchored to your Kora payout.'
           : isSolana
           ? 'Vouch recorded – cNFT minting...'
           : 'Vouch recorded.',
@@ -1263,6 +1275,14 @@ export default function ActivityPage() {
           </div>
         </DialogContent>
       </Dialog>
+      {isKora && (
+        <KoraCheckoutModal
+          checkout={koraCheckout?.checkout ?? null}
+          jobTitle={koraCheckout?.title}
+          onClose={() => setKoraCheckout(null)}
+          onFunded={() => queryClient.invalidateQueries({ queryKey: ['myActivity'] })}
+        />
+      )}
     </div>
   )
 }

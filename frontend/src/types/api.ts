@@ -1239,6 +1239,24 @@ export interface components {
             status: string;
             /** Price */
             price: string;
+            /** Payment Rail */
+            payment_rail?: string | null;
+            /** Payment State */
+            payment_state?: string | null;
+            /** Kora Reference */
+            kora_reference?: string | null;
+            /** Kora Charge Ref */
+            kora_charge_ref?: string | null;
+            /** Kora Amount */
+            kora_amount?: string | null;
+            /** Kora Currency */
+            kora_currency?: string | null;
+            /** Kora Payment Status */
+            kora_payment_status?: string | null;
+            /** Kora Payout Reference */
+            kora_payout_reference?: string | null;
+            /** Kora Payout Status */
+            kora_payout_status?: string | null;
             /** Min Price */
             min_price?: string | null;
             /** Max Price */
@@ -1415,6 +1433,24 @@ export interface components {
             description?: string | null;
             /** Price */
             price: string;
+            /** Payment Rail */
+            payment_rail?: string | null;
+            /** Payment State */
+            payment_state?: string | null;
+            /** Kora Reference */
+            kora_reference?: string | null;
+            /** Kora Charge Ref */
+            kora_charge_ref?: string | null;
+            /** Kora Amount */
+            kora_amount?: string | null;
+            /** Kora Currency */
+            kora_currency?: string | null;
+            /** Kora Payment Status */
+            kora_payment_status?: string | null;
+            /** Kora Payout Reference */
+            kora_payout_reference?: string | null;
+            /** Kora Payout Status */
+            kora_payout_status?: string | null;
             /** Min Price */
             min_price?: string | null;
             /** Max Price */

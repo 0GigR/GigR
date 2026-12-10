@@ -427,15 +427,10 @@ export default function ProfilePage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          {isPayPal && <PayoutAccountCard />}
+          {(isPayPal || isKora) && <PayoutAccountCard />}
           {isNone && (
             <p className="text-sm text-gray-600 dark:text-muted-foreground rounded-lg border border-dashed border-gray-200 dark:border-border p-3">
               No payment rail is configured on this build. Job posting, applying, and completion remain available.
-            </p>
-          )}
-          {isKora && (
-            <p className="text-sm text-gray-600 dark:text-muted-foreground rounded-lg border border-gray-200 dark:border-border p-3">
-              NGN payments run on the active payment rail.
             </p>
           )}
           {isSolana && <p className="text-sm text-gray-500 dark:text-muted-foreground">Your invisible on‑chain identity — powered by Solana</p>}

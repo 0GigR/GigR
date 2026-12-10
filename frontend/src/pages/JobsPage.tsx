@@ -7,6 +7,8 @@ import { toast } from 'sonner'
 import api, { extractError } from '@/lib/api'
 import { useRail } from '@/lib/config'
 import { startPayPalCheckout, startMilestoneCheckout, redirectToPayPal } from '@/lib/paypal'
+import { startKoraCheckout, startKoraMilestoneCheckout, type KoraCheckoutInit } from '@/lib/kora'
+import { KoraCheckoutModal } from '@/components/KoraCheckoutModal'
 import { PaymentTimeline } from '@/components/PaymentTimeline'
 import { haversineKm } from '@/lib/geo'
 import { Button } from '@/components/ui/button'
@@ -454,13 +456,17 @@ export default function JobsPage() {
     onError: (err: any) => toast.error(extractError(err, 'Assign failed')),
   })
 
-  // Which rail funds escrow: PayPal approval redirect, Kora, Solana, or none.
+  // Which rail funds escrow: Kora client modal, PayPal approval redirect, Solana, or none.
   const { isPayPal, isNone, isKora, isSolana } = useRail()
+  const [koraCheckout, setKoraCheckout] = useState<{ checkout: KoraCheckoutInit; title?: string } | null>(null)
 
   const fundMutation = useMutation({
     mutationFn: async (jobId: string) => {
       if (isNone) {
         throw new Error('Payments are not configured on this build.')
+      }
+      if (isKora) {
+        return { koraCheckout: await startKoraCheckout(jobId) }
       }
       if (isPayPal) {
         // Create a PayPal order; the client approves it on PayPal, then returns
@@ -470,8 +476,13 @@ export default function JobsPage() {
       await api.post(`/jobs/${jobId}/fund`)
       return { checkout: null }
     },
-    onSuccess: (res) => {
-      if (res?.checkout) {
+    onSuccess: (res, jobId) => {
+      if (isKora && res && 'koraCheckout' in res && res.koraCheckout) {
+        const matched = [...(myJobs ?? []), ...openJobs].find((j) => j.id === jobId)
+        setKoraCheckout({ checkout: res.koraCheckout, title: matched?.title })
+        return
+      }
+      if (res && 'checkout' in res && res.checkout) {
         toast.success('Opening PayPal to approve your payment…')
         redirectToPayPal(res.checkout)
         return
@@ -515,6 +526,8 @@ export default function JobsPage() {
       toast.success(
         isPayPal
           ? 'Vouch recorded — verified by the PayPal payout.'
+          : isKora
+          ? 'Vouch recorded — anchored to your Kora payout.'
           : isSolana
           ? 'Vouch recorded – cNFT minting...'
           : 'Vouch recorded.',
@@ -666,6 +679,9 @@ export default function JobsPage() {
 
   const fundMilestoneMutation = useMutation({
     mutationFn: async (milestoneId: string) => {
+      if (isKora) {
+        return { koraCheckout: await startKoraMilestoneCheckout(contractRoomJobId as string, milestoneId) }
+      }
       if (isPayPal) {
         // Each milestone is its own PayPal approval; we leave for PayPal and
         // come back through /dashboard/paypal/return, which captures it.
@@ -676,7 +692,11 @@ export default function JobsPage() {
       const { data } = await api.post(`/jobs/${contractRoomJobId}/milestones/${milestoneId}/fund`)
       return data
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
+      if (isKora && res && 'koraCheckout' in res && res.koraCheckout) {
+        setKoraCheckout({ checkout: res.koraCheckout, title: contractRoomJob?.title })
+        return
+      }
       if (isPayPal) {
         toast.success('Redirecting to PayPal to approve this milestone…')
         return
@@ -1694,6 +1714,18 @@ export default function JobsPage() {
       />
       {lightboxSrc && (
         <ImageViewer open={!!lightboxSrc} onClose={() => setLightboxSrc(null)} src={lightboxSrc} />
+      )}
+      {isKora && (
+        <KoraCheckoutModal
+          checkout={koraCheckout?.checkout ?? null}
+          jobTitle={koraCheckout?.title}
+          onClose={() => setKoraCheckout(null)}
+          onFunded={() => {
+            refetchMilestones()
+            queryClient.invalidateQueries({ queryKey: ['jobs'] })
+            queryClient.invalidateQueries({ queryKey: ['myJobs'] })
+          }}
+        />
       )}
     </div>
   )

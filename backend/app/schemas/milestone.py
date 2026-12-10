@@ -35,6 +35,10 @@ class MilestoneOut(BaseModel):
     # PayPal rail: USD held for this stage and how its payout is going.
     paypal_amount: Optional[Decimal] = None
     paypal_payout_status: Optional[str] = None
+    # Kora rail: NGN held for this stage and payout status.
+    kora_reference: Optional[str] = None
+    kora_amount: Optional[Decimal] = None
+    kora_payout_status: Optional[str] = None
     created_at: datetime
     funded_at: Optional[datetime] = None
     released_at: Optional[datetime] = None

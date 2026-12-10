@@ -84,6 +84,17 @@ class UserOut(BaseModel):
     permissions: Optional[List[str]] = None
     # Where released escrow is paid (PayPal rail). Private — never in PublicUserOut.
     paypal_email: Optional[EmailStr] = None
+    # Where released escrow is paid (Kora rail). Account details are private; verified flag may be public.
+    kora_payout_type: Optional[str] = None
+    kora_bank_code: Optional[str] = None
+    kora_bank_name: Optional[str] = None
+    kora_account_number: Optional[str] = None
+    kora_account_name: Optional[str] = None
+    kora_bank_country: Optional[str] = None
+    kora_currency: Optional[str] = None
+    kora_mobile_operator: Optional[str] = None
+    kora_mobile_number: Optional[str] = None
+    kora_payout_verified: bool = False
 
     class Config:
         from_attributes = True
@@ -110,6 +121,7 @@ class PublicUserOut(BaseModel):
     rating_count: Optional[int] = None
     # Computed — number of verified vouches this user has received
     vouches_received_count: Optional[int] = None
+    kora_payout_verified: bool = False
 
     class Config:
         from_attributes = True

@@ -30,7 +30,7 @@ from ....schemas.vote import VoteCreate, VoteOut
 from ....services.solana_client import get_platform_payer, release_escrow, cancel_escrow, ensure_ata_exists
 from ....services.wallet import get_user_keypair
 from ....services.brevo_client import send_email
-from ....services import paypal_escrow
+from ....services import paypal_escrow, kora_escrow
 from solders.pubkey import Pubkey
 from spl.token.instructions import get_associated_token_address
 
@@ -57,6 +57,16 @@ async def _execute_resolution(
     HTTPException(502) on failure. The Solana path mirrors the working derivation
     in jobs.py (vault is the [b"vault", escrow] PDA, NOT an SPL ATA).
     """
+    if kora_escrow.uses_kora(job):
+        if outcome == "refund":
+            summary = await kora_escrow.refund_to_client(db, job, reason="dispute_resolved_for_client")
+        elif outcome == "split":
+            summary = await kora_escrow.split_escrow(db, job, int(provider_percent or 50))
+        else:
+            summary = await kora_escrow.release_to_provider(db, job, reason="dispute_resolved_for_provider")
+        await db.commit()
+        return str(summary.get("kora_payout_reference") or summary.get("kora_charge_ref") or summary.get("state"))
+
     if paypal_escrow.uses_paypal(job):
         if outcome == "refund":
             summary = await paypal_escrow.refund_to_client(db, job, reason="dispute_resolved_for_client")
@@ -67,7 +77,7 @@ async def _execute_resolution(
         await db.commit()
         return str(summary.get("payout_batch_id") or summary.get("capture_id") or summary.get("state"))
     if outcome == "split":
-        raise HTTPException(status_code=400, detail="Split resolutions need the PayPal rail.")
+        raise HTTPException(status_code=400, detail="Split resolutions need the Kora or PayPal rail.")
 
     client_user = await get_user_by_id(db, job.client_id)
     provider_user = await get_user_by_id(db, job.provider_id)
@@ -213,7 +223,8 @@ async def list_all_disputes(
             "ai_recommendation": d.ai_recommendation,
             "payment_state": job.payment_state if job else None,
             "escrowed_usd": float(job.paypal_amount) if job and job.paypal_amount is not None else None,
-            "payment_rail": paypal_escrow.rail_for_job(job) if job else None,
+            "escrowed_ngn": float(job.kora_amount) if job and job.kora_amount is not None else None,
+            "payment_rail": kora_escrow.rail_for_job(job) if job else None,
         })
     return out
 

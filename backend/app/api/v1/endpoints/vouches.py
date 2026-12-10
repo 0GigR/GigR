@@ -49,7 +49,23 @@ async def vouch_for_provider(
     # PayPal rail: no NFT. The vouch is anchored to the PayPal payout that paid
     # the provider for this job — a real, checkable reference to a completed,
     # paid-for piece of work — and is therefore final immediately.
-    from ....services import paypal_escrow
+    from ....services import paypal_escrow, kora_escrow
+    if kora_escrow.uses_kora(job):
+        ref = job.kora_payout_reference or job.kora_charge_ref or str(job.id)
+        vouch = await create_vouch(
+            db, job.id, current_user.id, job.provider_id, f"kora:{ref}", f"kora:{ref}"
+        )
+        await create_notification(
+            db,
+            user_id=job.provider_id,
+            title="New Vouch Received!",
+            message=f"{current_user.display_name or 'A client'} vouched for you for \"{job.title}\"!",
+            link="/dashboard/profile",
+            type="vouch",
+        )
+        await db.commit()
+        await db.refresh(vouch)
+        return vouch
     if paypal_escrow.uses_paypal(job):
         ref = job.paypal_payout_batch_id or job.paypal_capture_id or str(job.id)
         vouch = await create_vouch(

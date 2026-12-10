@@ -1,10 +1,5 @@
-"""Payments surface: public config, PayPal webhooks, and the payments ledger.
-
-  GET  /api/v1/config/public            which rail is live (drives the whole UI)
-  POST /api/v1/payments/paypal/webhook  PayPal → Gigr event delivery (signature verified)
-  GET  /api/v1/payments/mine            the caller's own payment ledger
-  GET  /api/v1/payments/admin/ledger    every payment event (admin) — feeds the AG Grid ledger
-"""
+"""Payments surface: public config, Kora & PayPal webhooks, bank utils, and ledger."""
+import json
 import logging
 from decimal import Decimal
 from typing import Any, Dict, List
@@ -20,6 +15,8 @@ from ....models.job import Job
 from ....models.milestone import JobMilestone
 from ....models.payment_event import PaymentEvent
 from ....models.user import User
+from ....services import kora_client as kora
+from ....services import kora_escrow
 from ....services import paypal_client as paypal
 from ....services import paypal_escrow
 from .admin import require_perm_any
@@ -64,6 +61,63 @@ async def public_config() -> Dict[str, Any]:
     }
 
 
+@router.post("/kora/webhook")
+async def kora_webhook(request: Request, db: AsyncSession = Depends(get_db)):
+    """Receive Kora webhooks. Verifies HMAC-SHA256(secret, JSON.stringify(body.data))."""
+    if not (settings.KORA_SECRET_KEY or "").strip():
+        raise HTTPException(status_code=503, detail=kora.MISSING_KEY_MESSAGE)
+
+    raw_body = await request.body()
+    sig = request.headers.get("x-korapay-signature")
+    if not kora.verify_webhook_signature(raw_body, sig):
+        logger.warning("[kora] forged or invalid webhook rejected (x-korapay-signature mismatch)")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid webhook signature")
+
+    try:
+        event = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+
+    try:
+        outcome = await kora_escrow.handle_webhook_event(db, event)
+        await db.commit()
+    except HTTPException as exc:
+        await db.rollback()
+        logger.info("[kora] webhook %s not applied: %s", event.get("event"), exc.detail)
+        return {"received": True, "outcome": "not_applied"}
+    return {"received": True, "outcome": outcome}
+
+
+@router.get("/kora/banks")
+async def kora_banks_list(
+    country: str = "NG",
+    _: User = Depends(get_current_user),
+):
+    """List supported banks for Kora payout verification."""
+    try:
+        banks = await kora.list_banks(country)
+        return {"banks": banks, "country": country.upper()}
+    except kora.KoraNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=exc.message)
+    except kora.KoraError as exc:
+        raise HTTPException(status_code=502, detail=f"Kora could not fetch bank list: {exc.message}")
+
+
+@router.get("/kora/mobile-money")
+async def kora_mobile_money_list(
+    country: str = "GH",
+    _: User = Depends(get_current_user),
+):
+    """List supported mobile money operators for Kora payout verification."""
+    try:
+        operators = await kora.list_mobile_money(country)
+        return {"operators": operators, "country": country.upper()}
+    except kora.KoraNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=exc.message)
+    except kora.KoraError as exc:
+        raise HTTPException(status_code=502, detail=f"Kora could not fetch mobile money list: {exc.message}")
+
+
 @router.post("/paypal/webhook")
 async def paypal_webhook(request: Request, db: AsyncSession = Depends(get_db)):
     """Receive PayPal events. Unsigned / forged deliveries are rejected."""
@@ -95,11 +149,13 @@ async def paypal_webhook(request: Request, db: AsyncSession = Depends(get_db)):
 def _event_row(e: PaymentEvent, job_title: str | None = None) -> Dict[str, Any]:
     return {
         "id": str(e.id),
+        "rail": e.rail,
         "created_at": e.created_at.isoformat() if e.created_at else None,
         "kind": e.kind,
         "job_id": str(e.job_id) if e.job_id else None,
         "job_title": job_title,
-        "paypal_id": e.paypal_id,
+        "paypal_id": e.paypal_id or e.kora_reference,
+        "kora_reference": e.kora_reference,
         "amount": float(e.amount) if e.amount is not None else None,
         "currency": e.currency,
         "status": e.status,
@@ -147,25 +203,41 @@ async def admin_ledger(
         .group_by(PaymentEvent.kind)
     )).all()
     totals = {k: float(v or Decimal(0)) for k, v in totals_rows}
-    held = (await db.execute(
-        select(func.coalesce(func.sum(Job.paypal_amount), 0))
-        .where(Job.paypal_capture_id.isnot(None), Job.paypal_payout_batch_id.is_(None),
-               Job.status.in_(("funded", "in_progress", "disputed")))
-    )).scalar() or Decimal(0)
-    held += (await db.execute(
-        select(func.coalesce(func.sum(JobMilestone.paypal_amount), 0))
-        .where(JobMilestone.paypal_capture_id.isnot(None), JobMilestone.paypal_payout_batch_id.is_(None),
-               JobMilestone.status == "funded")
-    )).scalar() or Decimal(0)
+    rail = current_rail()
+    held = Decimal(0)
+    if rail == "kora":
+        held = (await db.execute(
+            select(func.coalesce(func.sum(Job.kora_amount), 0))
+            .where(Job.kora_charge_ref.isnot(None), Job.kora_payout_reference.is_(None),
+                   Job.status.in_(("funded", "in_progress", "disputed")))
+        )).scalar() or Decimal(0)
+        held += (await db.execute(
+            select(func.coalesce(func.sum(JobMilestone.kora_amount), 0))
+            .where(JobMilestone.kora_charge_ref.isnot(None), JobMilestone.kora_payout_reference.is_(None),
+                   JobMilestone.status == "funded")
+        )).scalar() or Decimal(0)
+        currency = kora_escrow.CURRENCY
+    else:
+        held = (await db.execute(
+            select(func.coalesce(func.sum(Job.paypal_amount), 0))
+            .where(Job.paypal_capture_id.isnot(None), Job.paypal_payout_batch_id.is_(None),
+                   Job.status.in_(("funded", "in_progress", "disputed")))
+        )).scalar() or Decimal(0)
+        held += (await db.execute(
+            select(func.coalesce(func.sum(JobMilestone.paypal_amount), 0))
+            .where(JobMilestone.paypal_capture_id.isnot(None), JobMilestone.paypal_payout_batch_id.is_(None),
+                   JobMilestone.status == "funded")
+        )).scalar() or Decimal(0)
+        currency = paypal_escrow.CURRENCY
 
     return {
-        "rail": current_rail(),
+        "rail": rail,
         "totals": {
             "captured": totals.get("captured", 0.0),
             "paid_out": totals.get("payout_sent", 0.0),
             "refunded": totals.get("refunded", 0.0),
             "held_in_escrow": float(held),
-            "currency": paypal_escrow.CURRENCY,
+            "currency": currency,
         },
         "events": [_event_row(e, title) for e, title in rows if e.kind != "webhook"],
     }

@@ -8,6 +8,8 @@ import { useRail } from '@/lib/config'
 import { NoRailPaymentButton } from '@/components/NoRailPaymentButton'
 import { isFeatureEnabled } from '@/lib/featureFlags'
 import { startMilestoneCheckout, redirectToPayPal } from '@/lib/paypal'
+import { startKoraMilestoneCheckout, type KoraCheckoutInit } from '@/lib/kora'
+import { KoraCheckoutModal } from '@/components/KoraCheckoutModal'
 import { fmtPrice, useCurrencyStore } from '@/store/currencyStore'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -67,7 +69,8 @@ export function MilestonesManager({
 }: MilestonesManagerProps) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const { isPayPal, isNone } = useRail()
+  const { isPayPal, isNone, isKora } = useRail()
+  const [koraCheckout, setKoraCheckout] = useState<KoraCheckoutInit | null>(null)
 
   const [showAddForm, setShowAddForm] = useState(false)
   const [newTitle, setNewTitle] = useState('')
@@ -240,6 +243,10 @@ export function MilestonesManager({
   // Fund Milestone
   const fundMilestoneMutation = useMutation({
     mutationFn: async (milestoneId: string) => {
+      if (isKora) {
+        const checkout = await startKoraMilestoneCheckout(jobId, milestoneId)
+        return { koraCheckout: checkout }
+      }
       if (isPayPal) {
         const checkout = await startMilestoneCheckout(jobId, milestoneId)
         redirectToPayPal(checkout)
@@ -248,7 +255,11 @@ export function MilestonesManager({
       const { data } = await api.post(`/jobs/${jobId}/milestones/${milestoneId}/fund`)
       return data
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
+      if (isKora && res && 'koraCheckout' in res && res.koraCheckout) {
+        setKoraCheckout(res.koraCheckout)
+        return
+      }
       if (isPayPal) {
         toast.success('Redirecting to PayPal to approve milestone payment...')
         return
@@ -772,6 +783,13 @@ export function MilestonesManager({
             </div>
           </DialogContent>
         </Dialog>
+      )}
+      {isKora && (
+        <KoraCheckoutModal
+          checkout={koraCheckout}
+          onClose={() => setKoraCheckout(null)}
+          onFunded={invalidateAll}
+        />
       )}
     </div>
   )

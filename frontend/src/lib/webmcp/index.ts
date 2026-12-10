@@ -20,6 +20,7 @@ import { useAuthStore } from '@/store/authStore'
 import { applyDisplayCurrency } from '@/store/currencyStore'
 import type { CurrencyCode } from '@/lib/currency'
 import { createGigrWebMCPTools, PUBLIC_TOOL_NAMES, type CurrentUser, type ToolApi, type WebMCPTool } from './tools'
+import { openKoraModal, type KoraCheckoutInit } from '@/lib/kora'
 import { createRegistrar, type ModelContext } from './registry'
 
 function getModelContext(): ModelContext | null {
@@ -83,6 +84,9 @@ export function initWebMCP(): void {
       } catch {
         /* popup blocked — the tool result still carries the link */
       }
+    },
+    openKoraCheckout: (co) => {
+      void openKoraModal(co as unknown as KoraCheckoutInit)
     },
     navigate: (targetRoute) => {
       if (activeNavigator) activeNavigator(targetRoute)

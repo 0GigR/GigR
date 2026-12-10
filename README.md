@@ -1,5 +1,8 @@
 # Gigr: Verifiable Trust for Local Work
 
+> **Payment Rail Architecture & Limitations (Kora)**
+> Kora is **not** escrow and **not** programmable money. On the default `kora` rail, client payments settle into Gigr's Kora merchant balance via an in-page modal, and held balances, underpaid/overpaid guards (`transaction_status`), release conditions, and verified bank/mobile-money payouts (`/api/v1/transactions/disburse`) are enforced by Gigr's backend Postgres state machine and verified with constant-time `x-korapay-signature` HMAC checks over `body.data`. Live sandbox charge/payout execution against `api.korapay.com` requires merchant `KORA_SECRET_KEY` / `KORA_PUBLIC_KEY` credentials. Set `VITE_PAYMENT_RAIL=paypal` (or `none`) to disable Kora cleanly without touching other code.
+
 Gigr is a hyper-local services marketplace with a cryptographically secured trust and escrow layer. It solves the dual-sided trust deficit in the informal economy:
 - **Clients** hold money securely in an on-chain escrow until the job is completed to satisfaction.
 - **Providers** get guaranteed payment without risk of non-payment, and build permanent, verifiable reputation.
