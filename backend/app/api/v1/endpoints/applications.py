@@ -51,16 +51,43 @@ async def apply(
     )
     await manager.broadcast_new_message(auto)
 
-    # Notify the job poster so both the message-nav badge AND the bell light up.
+    # Notify the job poster with rich media and inline Accept/Decline actions.
     if job.client_id:
         await create_notification(
             db,
             user_id=job.client_id,
             title=f"New applicant: {current_user.display_name or 'Someone'}",
             message=(msg[:100] + ("..." if len(msg) > 100 else "")) if msg
-                    else f"Someone applied to “{job.title}”.",
+                    else f"Someone applied to \"{job.title}\".",
             link=f"/dashboard/messages?jobId={job.id}",
             type="application",
+            tag=f"job:{job.id}",
+            image_url=current_user.profile_image_url,
+            event_key=f"application-created:{application.id}",
+            actions=[
+                {
+                    "action": "accept_application",
+                    "kind": "execute",
+                    "title": "Accept",
+                    "job_id": str(job.id),
+                    "provider_id": str(current_user.id),
+                    "application_id": str(application.id),
+                    "successMessage": f"Accepted {current_user.display_name or 'applicant'} for {job.title}",
+                },
+                {
+                    "action": "decline_application",
+                    "kind": "execute",
+                    "title": "Decline",
+                    "job_id": str(job.id),
+                    "application_id": str(application.id),
+                    "successMessage": "Application declined",
+                },
+            ],
+            extra_data={
+                "job_id": str(job.id),
+                "provider_id": str(current_user.id),
+                "application_id": str(application.id),
+            },
         )
         await db.commit()
 
@@ -177,6 +204,38 @@ async def withdraw_application(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Can only withdraw your own application")
     await delete_application(db, app)
     return None
+
+
+@router.post("/{application_id}/decline", response_model=dict)
+async def decline_application(
+    application_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Decline an applicant on the current user's job (idempotent on repeat taps)."""
+    app = await get_application_by_id(db, application_id)
+    if not app:
+        return {"status": "already_declined", "application_id": str(application_id)}
+    job = await get_job_by_id(db, app.job_id)
+    if not job:
+        await delete_application(db, app)
+        return {"status": "declined", "application_id": str(application_id)}
+    if job.client_id != current_user.id and current_user.role not in ("admin", "superadmin"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the job client can decline applications")
+    applicant_id = app.applicant_id
+    await delete_application(db, app)
+    await create_notification(
+        db,
+        user_id=applicant_id,
+        title="Application Update",
+        message=f"Your application for \"{job.title}\" was declined.",
+        link="/dashboard/jobs",
+        type="system",
+        tag=f"job:{job.id}",
+        event_key=f"application-declined:{application_id}",
+    )
+    await db.commit()
+    return {"status": "declined", "application_id": str(application_id)}
 
 @router.patch("/{application_id}", response_model=ApplicationOut)
 async def edit_application(

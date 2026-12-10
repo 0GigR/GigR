@@ -20,6 +20,12 @@ class Notification(Base):
     # ("chat:{job_id}") so a message spam doesn't stack rows; announcements use
     # "announcement:{id}" so each popup maps to exactly one notification.
     tag = Column(String(100), nullable=True, index=True)
+    # Deduplication key for idempotent notification delivery ("event:<id>").
+    event_key = Column(String(160), unique=True, nullable=True, index=True)
+    # Optional rich-media banner / avatar URL rendered by Web Push.
+    image_url = Column(String(500), nullable=True)
+    # Serialized JSON metadata for rich push actions & deep links.
+    payload_json = Column(Text, nullable=True)
     is_read = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
