@@ -303,9 +303,9 @@ export default function DashboardLayout() {
         </div>
       </header>
 
-      {/* Optional Install PWA Banner — sticky under the header, above the fixed sidebar (z-40) */}
+      {/* Optional Install PWA Banner — sticky under the header over the content column */}
       {deferredPrompt && !needRefresh && (
-        <div className="sticky top-14 z-[60] bg-indigo-600 px-4 py-3 text-white flex justify-between items-center text-sm shadow-sm">
+        <div className="sticky top-14 z-[60] md:ml-64 bg-indigo-600 px-4 py-3 text-white flex justify-between items-center text-sm shadow-sm">
           <div className="flex items-center gap-2">
             <span className="font-semibold">Install Gigr App</span>
             <span className="hidden sm:inline opacity-80">for a better, faster experience.</span>
@@ -325,6 +325,7 @@ export default function DashboardLayout() {
           button, which is a user gesture the browsers require). */}
       <PushPromptBanner
         enabled={!bannerTaken}
+        positionClassName="sticky top-14 md:ml-64"
         onActiveChange={handlePushBannerActive}
       />
 
@@ -332,9 +333,9 @@ export default function DashboardLayout() {
           re-asks at most every 7 days. */}
       <LocationPromptBanner enabled={!bannerTaken && !pushBannerShowing} />
 
-      {/* Update Available Banner — sticky under the header, above the fixed sidebar (z-40) */}
+      {/* Update Available Banner — sticky under the header over the content column */}
       {needRefresh && (
-        <div className="sticky top-14 z-[60] bg-blue-600 px-4 py-3 text-white flex justify-between items-center text-sm shadow-sm">
+        <div className="sticky top-14 z-[60] md:ml-64 bg-blue-600 px-4 py-3 text-white flex justify-between items-center text-sm shadow-sm">
           <div className="flex items-center gap-2">
             <span className="font-semibold">Update Available</span>
             <span className="hidden sm:inline opacity-80">A new version of Gigr is ready.</span>

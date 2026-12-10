@@ -89,7 +89,7 @@ export default function LocationPromptBanner({ enabled = true }: { enabled?: boo
   void geo // geolocation hook kept for future use; enabling requests fresh position
 
   return (
-    <div className="sticky top-14 z-[60] bg-indigo-600 px-4 py-3 text-white flex items-center justify-between gap-3 text-sm shadow-sm">
+    <div className="sticky top-14 z-[60] md:ml-64 bg-indigo-600 px-4 py-3 text-white flex items-center justify-between gap-3 text-sm shadow-sm">
       <div className="flex items-center gap-2 min-w-0">
         <MapPin className="w-4 h-4 shrink-0 text-indigo-200" />
         <div className="min-w-0">

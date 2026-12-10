@@ -232,7 +232,7 @@ export function MapExplorer({
             <div
               role="region"
               aria-label="Selected listing"
-              className="fixed inset-x-0 bottom-16 z-[700] rounded-t-2xl border-t border-gray-200 dark:border-border bg-white dark:bg-card p-4 shadow-2xl space-y-2.5 md:static md:rounded-xl md:border md:shadow-none md:p-3.5"
+              className="fixed inset-x-0 bottom-16 z-30 rounded-t-2xl border-t border-gray-200 dark:border-border bg-white dark:bg-card p-4 shadow-2xl space-y-2.5 md:static md:z-auto md:rounded-xl md:border md:shadow-none md:p-3.5"
             >
               <div className="w-10 h-1 rounded-full bg-gray-300 dark:bg-muted mx-auto md:hidden" />
               <div className="flex items-start justify-between gap-2">
