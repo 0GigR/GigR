@@ -32,6 +32,12 @@ class JobMilestone(Base):
     paypal_amount = Column(Numeric(12, 2), nullable=True)  # USD quoted once at checkout
     paypal_payout_batch_id = Column(String(64), nullable=True)
     paypal_payout_status = Column(String(32), nullable=True)
+    # ── Kora rail ─────────────────────────────────────────────────────────────
+    kora_reference = Column(String(80), nullable=True, index=True)
+    kora_charge_ref = Column(String(80), nullable=True)
+    kora_amount = Column(Numeric(12, 2), nullable=True)
+    kora_payout_reference = Column(String(80), nullable=True)
+    kora_payout_status = Column(String(32), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     funded_at = Column(DateTime(timezone=True), nullable=True)
     released_at = Column(DateTime(timezone=True), nullable=True)

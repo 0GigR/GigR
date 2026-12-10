@@ -68,9 +68,35 @@ class Job(Base):
     paypal_payout_batch_id = Column(String(64), nullable=True)
     paypal_payout_status = Column(String(32), nullable=True)
 
+    # ── Kora payment / payout tracking (escrow logic lives in Gigr app) ──────
+    kora_reference = Column(String(80), nullable=True, index=True)
+    kora_charge_ref = Column(String(80), nullable=True)
+    kora_amount = Column(Numeric(12, 2), nullable=True)
+    kora_currency = Column(String(8), nullable=True)
+    kora_payment_status = Column(String(32), nullable=True)
+    kora_payout_reference = Column(String(80), nullable=True)
+    kora_payout_status = Column(String(32), nullable=True)
+
     @property
     def payment_state(self) -> str:
-        """unfunded | awaiting_approval | escrowed | released | refunded."""
+        """unfunded | awaiting_approval | underpaid | escrowed | released | refunded."""
+        is_kora = (
+            self.payment_rail == "kora"
+            or bool(self.kora_reference)
+            or bool(self.kora_charge_ref)
+            or (isinstance(self.escrow_address, str) and self.escrow_address.startswith("kora:"))
+        )
+        if is_kora:
+            if self.kora_payout_reference and (self.kora_payout_status or "").lower() != "failed":
+                return "released"
+            if self.kora_payment_status == "underpaid":
+                return "underpaid"
+            if self.kora_charge_ref or self.kora_payment_status in ("success", "overpaid"):
+                return "refunded" if self.status == "cancelled" else "escrowed"
+            if self.kora_reference:
+                return "awaiting_approval"
+            return "unfunded"
+
         if self.paypal_payout_batch_id:
             return "released"
         if self.paypal_capture_id:

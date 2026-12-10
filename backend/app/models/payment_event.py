@@ -17,12 +17,18 @@ class PaymentEvent(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     job_id = Column(UUID(as_uuid=True), ForeignKey("jobs.id"), nullable=True, index=True)
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    # Payment rail that produced this event ("kora" | "paypal" | "solana").
+    rail = Column(String(20), nullable=True)
     # order_created | captured | payout_sent | refunded | webhook | failed
     kind = Column(String(32), nullable=False)
     # The PayPal object id this row is about (order / capture / payout batch / refund).
     paypal_id = Column(String(64), nullable=True)
     # Webhook event id; unique so a retried delivery is processed once.
     paypal_event_id = Column(String(64), unique=True, nullable=True)
+    # Kora object reference (charge ref / payment_reference / payout reference).
+    kora_reference = Column(String(80), nullable=True)
+    # Idempotency key for Kora webhooks (`<event>:<ref>`), enforced unique at DB level.
+    kora_event_key = Column(String(120), unique=True, nullable=True)
     amount = Column(Numeric(12, 2), nullable=True)
     currency = Column(String(8), nullable=True)
     status = Column(String(40), nullable=True)
