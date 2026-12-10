@@ -2355,6 +2355,49 @@ async def _maybe_trigger_call(
                 pass
 
 
+async def notify_agent_task_completed(db: AsyncSession, task: AgentTask) -> None:
+    """Emit an idempotent rich push notification when a background agent task finishes."""
+    if task.status != "completed":
+        return
+    from ....crud.notification import create_notification
+
+    result = task.result if isinstance(task.result, dict) else {}
+    services = result.get("services") if isinstance(result.get("services"), list) else []
+    jobs = result.get("jobs") if isinstance(result.get("jobs"), list) else []
+    is_search = task.task_type in ("find_service", "find_job", "search", "proactive_hunt") or bool(services or jobs)
+
+    summary = str(result.get("message") or result.get("response") or "").strip()
+    if services:
+        title = f"Agent Shortlist Ready ({len(services)} found)"
+        body = summary[:140] or f"Found {len(services)} matching service(s) for \"{task.command_text[:60]}\"."
+        link = "/dashboard/map"
+    elif jobs:
+        title = f"Matching Jobs Ready ({len(jobs)} found)"
+        body = summary[:140] or f"Found {len(jobs)} matching job(s) near you."
+        link = "/dashboard/map"
+    elif is_search:
+        title = "Agent Search Complete"
+        body = summary[:140] or f"Finished searching for \"{task.command_text[:60]}\"."
+        link = "/dashboard/map"
+    else:
+        title = "Agent Task Complete"
+        body = summary[:140] or f"Finished: {task.command_text[:80]}"
+        link = "/dashboard/activity"
+
+    await create_notification(
+        db,
+        user_id=task.user_id,
+        title=title,
+        message=body,
+        link=link,
+        type="agent",
+        tag=f"agent-task:{task.id}",
+        event_key=f"agent-task-done:{task.id}",
+        actions=[{"action": "open", "kind": "open", "title": "View Results"}],
+        extra_data={"task_id": str(task.id)},
+    )
+
+
 async def _execute_task(task_id: str):
     """Execute a single agent task in its own DB session."""
     _running_tasks.add(task_id)
@@ -2544,6 +2587,11 @@ async def _execute_task(task_id: str):
                 record_session_turn(session_id, task.command_text, reply_text or f"Completed {task.task_type}")
 
             await _store_task_memory(db, task, learned_result)
+
+            try:
+                await notify_agent_task_completed(db, task)
+            except Exception as exc:
+                logger.warning("[agent] completion notification skipped for task %s: %s", task_id, exc)
 
             await db.commit()
 
