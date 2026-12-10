@@ -41,8 +41,10 @@ class ServiceOut(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: Optional[datetime] = None
-    latitude: float
-    longitude: float
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    poster_latitude: Optional[float] = None
+    poster_longitude: Optional[float] = None
     radius_km: Decimal
     image_url: Optional[str] = None
     # Set only by the geo-aware nearby endpoint: spherical distance from the

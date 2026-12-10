@@ -9,8 +9,10 @@ from sqlalchemy import select, update, or_, func
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from geoalchemy2 import functions as geo_func
+from ..core.geo import attach_poster_coordinates
 from ..core.text_search import tokenize_query, relevance_score
 from ..models.job import Job
+from ..models.user import User
 from ..schemas.job import JobCreate
 
 # ── Default browse ranking: "hotness" ────────────────────────────────────────
@@ -36,13 +38,31 @@ def hotness_score(job: Job, app_count: int, now: datetime | None = None) -> floa
     demand = min(app_count or 0, HOTNESS_DEMAND_CAP) / HOTNESS_DEMAND_CAP
     return HOTNESS_FRESHNESS_WEIGHT * freshness + HOTNESS_DEMAND_WEIGHT * demand
 
+async def _attach_job_poster_locations(db: AsyncSession, jobs: List[Job]) -> List[Job]:
+    """Attach each job poster's current live coordinates without copying onto the job row."""
+    client_ids = list({j.client_id for j in jobs if getattr(j, "client_id", None)})
+    if not client_ids:
+        return jobs
+    rows = (await db.execute(
+        select(User.id, User.location_lat, User.location_lng).where(User.id.in_(client_ids))
+    )).all()
+    coords_by_user = {uid: (lat, lng) for uid, lat, lng in rows}
+    for job in jobs:
+        lat, lng = coords_by_user.get(job.client_id, (None, None))
+        attach_poster_coordinates(job, lat, lng)
+    return jobs
+
+
 async def get_job_by_id(db: AsyncSession, job_id: UUID) -> Job | None:
     result = await db.execute(
         select(Job)
         .options(selectinload(Job.milestones))
         .where(Job.id == job_id)
     )
-    return result.scalar_one_or_none()
+    job = result.scalar_one_or_none()
+    if job is not None:
+        await _attach_job_poster_locations(db, [job])
+    return job
 
 async def get_jobs_by_client(db: AsyncSession, client_id: UUID, limit: int = 20, offset: int = 0) -> List[Job]:
     result = await db.execute(
@@ -72,11 +92,13 @@ def _with_distance(job: Job, distance_m: Optional[float]) -> Job:
     Exposed through JobOut so the client never has to re-derive distance from
     raw coordinates.
     """
-    if distance_m is not None:
-        try:
-            job.distance_km = round(float(distance_m) / 1000, 2)
-        except (TypeError, ValueError):
-            pass
+    if distance_m is None:
+        job.distance_km = None
+        return job
+    try:
+        job.distance_km = round(float(distance_m) / 1000, 2)
+    except (TypeError, ValueError):
+        job.distance_km = None
     return job
 
 
@@ -88,27 +110,32 @@ async def get_open_jobs_nearby(
     exclude_user_id: Optional[UUID] = None,
     category_id: Optional[UUID] = None,
     limit: int = 20,
-    offset: int = 0
+    offset: int = 0,
+    include_unlocated: bool = False,
 ) -> List[Job]:
     """Open jobs within ``radius_km`` of a point, nearest first.
 
-    This was dead code (no callers) that mixed the Geography column with a raw
-    SRID string in ``ST_DistanceSphere``, which expects geometry. It now uses
-    ``ST_Distance`` on the geography column, which returns metres.
+    A job without its own location falls back dynamically to its poster's
+    last known live location (``User.last_location``) without mutating the job row.
+    When ``include_unlocated`` is True, jobs with no resolvable location are also
+    returned (with ``distance_km = None``) so the map can show them in the list
+    and count how many could not be pinned.
     """
     point = f"SRID=4326;POINT({longitude} {latitude})"
+    effective_location = func.coalesce(Job.location, User.last_location)
     distance_col = geo_func.ST_Distance(
-        Job.location, func.ST_GeogFromText(point)
+        effective_location, func.ST_GeogFromText(point)
     ).label("distance")
 
-    conditions = [Job.status == "open", Job.location.isnot(None)]
+    conditions = [Job.status == "open"]
+    if not include_unlocated:
+        conditions.append(effective_location.isnot(None))
     # radius_km <= 0 means "no limit" (see get_services_nearby).
     if radius_km and radius_km > 0:
-        conditions.append(
-            geo_func.ST_DWithin(
-                Job.location, func.ST_GeogFromText(point), radius_km * 1000
-            )
+        within = geo_func.ST_DWithin(
+            effective_location, func.ST_GeogFromText(point), radius_km * 1000
         )
+        conditions.append(or_(effective_location.is_(None), within) if include_unlocated else within)
     if exclude_user_id:
         conditions.append(Job.client_id != exclude_user_id)
     if category_id:
@@ -118,14 +145,20 @@ async def get_open_jobs_nearby(
         ))
 
     query = (
-        select(Job, distance_col)
+        select(Job, distance_col, User.location_lat, User.location_lng)
+        .outerjoin(User, Job.client_id == User.id)
         .where(and_(*conditions))
-        .order_by(distance_col)
+        .order_by(distance_col.asc().nulls_last(), Job.created_at.desc())
         .limit(limit)
         .offset(offset)
     )
     rows = (await db.execute(query)).all()
-    return [_with_distance(job, dist_m) for job, dist_m in rows]
+    jobs: List[Job] = []
+    for job, dist_m, poster_lat, poster_lng in rows:
+        _with_distance(job, dist_m)
+        attach_poster_coordinates(job, poster_lat, poster_lng)
+        jobs.append(job)
+    return jobs
 
 async def create_job(db: AsyncSession, client_id: UUID, job_in: JobCreate) -> Job:
     effective_price = job_in.price if job_in.price is not None else (job_in.min_price or 0.0)
@@ -344,13 +377,15 @@ async def get_jobs_filtered(
         )
         for j in jobs:
             j.applications_count = counts.get(j.id, 0)
-        return jobs[offset:offset + limit]
+        return await _attach_job_poster_locations(db, jobs[offset:offset + limit])
 
     query = query.limit(limit).offset(offset)
     result = await db.execute(query)
     if distance_col is not None:
-        return [_with_distance(job, dist_m) for job, dist_m in result.all()]
-    return result.scalars().all()
+        return await _attach_job_poster_locations(
+            db, [_with_distance(job, dist_m) for job, dist_m in result.all()]
+        )
+    return await _attach_job_poster_locations(db, list(result.scalars().all()))
 async def transition_job_status(
     db: AsyncSession,
     job_id: UUID,
