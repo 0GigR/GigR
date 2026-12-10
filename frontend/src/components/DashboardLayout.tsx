@@ -135,7 +135,7 @@ export default function DashboardLayout() {
 
   const isAdmin = user?.role === 'admin' || user?.role === 'superadmin'
   const aiEnabled = user?.ai_enabled !== false
-  const { isPayPal } = useRail()
+  const { isPayPal, isKora } = useRail()
 
   const handleRefresh = async () => {
     setIsRefreshing(true)
@@ -177,7 +177,7 @@ export default function DashboardLayout() {
     { to: '/dashboard/profile', icon: User, label: 'Profile' },
   ]
   const secondaryNav: NavItem[] = [
-    ...(isPayPal ? [{ to: '/dashboard/payments', icon: Receipt, label: 'Payments' }] : []),
+    ...(isPayPal || isKora ? [{ to: '/dashboard/payments', icon: Receipt, label: 'Payments' }] : []),
     ...(hasDisputes ? [{ to: '/dashboard/disputes', icon: Gavel, label: 'Disputes' }] : []),
     ...(aiEnabled ? [{ to: '/dashboard/memory', icon: Brain, label: 'Memory' }] : []),
     ...(aiEnabled ? [{ to: '/dashboard/ai-settings', icon: Bot, label: 'AI Settings' }] : []),
