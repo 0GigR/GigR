@@ -467,8 +467,8 @@ export default function ServicesPage() {
       price: service.price ? String(service.price) : '',
       min_price: service.min_price ? String(service.min_price) : '',
       max_price: service.max_price ? String(service.max_price) : '',
-      latitude: service.latitude,
-      longitude: service.longitude,
+      latitude: service.latitude ?? latitude ?? 0,
+      longitude: service.longitude ?? longitude ?? 0,
       radius_km: String(service.radius_km),
     })
     setCatSearch('') // clear category search
