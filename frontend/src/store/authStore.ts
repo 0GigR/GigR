@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import api, { saveToken, saveRefreshToken, clearTokens } from '@/lib/api'
+import { setStoredAuthToken } from '@/lib/authStorage'
 
 interface User {
   id: string
@@ -72,6 +73,10 @@ export const useAuthStore = create<AuthState>()(
       isLoading: !initialCachedUser,
 
       fetchUser: async () => {
+        if (typeof window !== 'undefined') {
+          const existing = localStorage.getItem('baros_access_token')
+          if (existing) void setStoredAuthToken(existing)
+        }
         try {
           const res = await api.get('/auth/me')
           set({ user: res.data, isLoading: false })
