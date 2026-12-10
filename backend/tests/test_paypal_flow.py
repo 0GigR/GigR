@@ -155,7 +155,12 @@ async def test_public_config_reports_the_rail(client, fake_paypal):
     assert r.status_code == 200
     body = r.json()
     assert body["payment_rail"] == "paypal"
-    assert body["features"] == {"wallet": False, "onchain_vouches": False, "paypal_checkout": True}
+    assert body["features"] == {
+        "wallet": False,
+        "onchain_vouches": False,
+        "paypal_checkout": True,
+        "kora_checkout": False,
+    }
 
 
 async def test_wallet_endpoints_are_hidden_on_paypal_rail(client, fake_paypal):

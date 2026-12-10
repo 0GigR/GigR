@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     # ── Kora (Nigerian payments: NGN collect, verify, payout) ────────────────
     KORA_SECRET_KEY: str = Field(default="", env="KORA_SECRET_KEY")
     KORA_PUBLIC_KEY: str = Field(default="", env="KORA_PUBLIC_KEY")
+    KORA_BASE_URL: str = Field(default="https://api.korapay.com", env="KORA_BASE_URL")
     # Default rail when a request carries no X-Payment-Rail header.
     # Accepts 'kora', 'none', 'solana', or 'paypal'. Defaults to 'kora'.
     PAYMENT_RAIL: str = Field(default="kora", env="PAYMENT_RAIL")
