@@ -23,7 +23,6 @@ import { useAuthStore } from '@/store/authStore'
 import { useRadiusStore } from '@/store/radiusStore'
 import UserChip from '@/components/UserChip'
 import { MilestonesManager } from '@/components/MilestonesManager'
-import { MapExplorer } from '@/components/map/MapExplorer'
 import { useGeolocation } from '@/hooks/useGeolocation'
 import {
   Plus, Send, Shield, CheckCircle, Star, Play, UserPlus, Edit2,
@@ -125,17 +124,21 @@ export default function JobsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const tabParam = searchParams.get('tab')
-  const [activeTab, setActiveTab] = useState<'open' | 'mine' | 'map'>(
-    tabParam === 'map' ? 'map' : tabParam === 'mine' ? 'mine' : 'open'
+  const [activeTab, setActiveTab] = useState<'open' | 'mine'>(
+    tabParam === 'mine' ? 'mine' : 'open'
   )
   const [myJobGroupFilter, setMyJobGroupFilter] = useState<string>('all')
 
   useEffect(() => {
     const requestedTab = searchParams.get('tab')
-    if (requestedTab === 'map' || requestedTab === 'mine' || requestedTab === 'open') {
+    if (requestedTab === 'map') {
+      navigate('/dashboard/map?type=jobs', { replace: true })
+      return
+    }
+    if (requestedTab === 'mine' || requestedTab === 'open') {
       setActiveTab(requestedTab)
     }
-  }, [searchParams])
+  }, [searchParams, navigate])
 
   // Radius (km) connected to global radiusStore.
   const { radiusKm: mapRadius, setRadiusKm: setMapRadius } = useRadiusStore()
@@ -952,12 +955,20 @@ export default function JobsPage() {
         )}
       </div>
 
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'open' | 'mine' | 'map')}>
-        <TabsList>
-          <TabsTrigger value="open"><List className="w-3.5 h-3.5 mr-1.5" />Open Jobs</TabsTrigger>
-          <TabsTrigger value="mine">My Jobs</TabsTrigger>
-          <TabsTrigger value="map"><Map className="w-3.5 h-3.5 mr-1.5" />Map</TabsTrigger>
-        </TabsList>
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'open' | 'mine')}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TabsList>
+            <TabsTrigger value="open"><List className="w-3.5 h-3.5 mr-1.5" />Open Jobs</TabsTrigger>
+            <TabsTrigger value="mine">My Jobs</TabsTrigger>
+          </TabsList>
+          <Link
+            to="/dashboard/map?type=jobs"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-border text-xs font-medium text-gray-700 dark:text-foreground hover:bg-gray-50 dark:hover:bg-muted transition-colors"
+          >
+            <Map className="w-3.5 h-3.5" />
+            <span>Open Map</span>
+          </Link>
+        </div>
 
         <TabsContent value="open" className="mt-6">
           <motion.div 
@@ -1155,24 +1166,6 @@ export default function JobsPage() {
           )}
         </TabsContent>
 
-        {/* Map Tab */}
-        <TabsContent value="map" className="mt-6">
-          {geo.latitude && geo.longitude ? (
-            <MapExplorer
-              latitude={geo.latitude}
-              longitude={geo.longitude}
-              type="jobs"
-              radiusKm={mapRadius}
-              onRadiusChange={setMapRadius}
-            />
-          ) : (
-            <div className="text-center py-16 text-gray-500 dark:text-muted-foreground border border-dashed rounded-xl">
-              <Map className="w-10 h-10 mx-auto mb-3 text-gray-300" />
-              <p className="font-medium">Location access needed</p>
-              <p className="text-sm mt-1">Allow location access in your browser to see jobs on the map.</p>
-            </div>
-          )}
-        </TabsContent>
       </Tabs>
 
       {/* Create Job Dialog */}
@@ -1880,6 +1873,13 @@ function JobCard({
               <MapPin className="w-3 h-3" /> {distanceKm < 1 ? `${Math.round(distanceKm * 1000)} m` : `${distanceKm} km`} away
             </span>
           )}
+          <Link
+            to={`/dashboard/map?job=${job.id}`}
+            onClick={(e: React.MouseEvent) => e.stopPropagation()}
+            className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline px-1.5 py-0.5"
+          >
+            <MapPin className="w-3 h-3" /> View on map
+          </Link>
           {hasApplied && (
             <span className="inline-flex items-center gap-1 text-xs bg-black text-white px-2 py-0.5 rounded-full">
               <CheckCircle className="w-3 h-3" /> You applied

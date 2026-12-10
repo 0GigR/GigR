@@ -1,16 +1,13 @@
 import { fmtPrice } from '@/store/currencyStore'
-import { useMemo } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Send, MapPin, Loader2, Star, Navigation, MessageCircle } from 'lucide-react'
+import { ArrowLeft, Send, MapPin, Loader2, Star, Navigation, MessageCircle, ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 import api, { extractError } from '@/lib/api'
 import type { components } from '@/types/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { MapContainer, TileLayer, Marker, Popup, Circle, Polyline } from 'react-leaflet'
-import L from 'leaflet'
 import { useGeolocation } from '@/hooks/useGeolocation'
 import { useAuthStore } from '@/store/authStore'
 
@@ -29,30 +26,6 @@ type RatingOut = {
   job_title?: string | null
 }
 
-// Provider pin as a divIcon — consistent with the neighbourhood map and
-// independent of the CDN marker PNGs (which silently fail to load, leaving an
-// invisible marker).
-const providerIcon = L.divIcon({
-  html: `<div class="gigr-pin" style="position:relative;width:34px;height:44px;">
-      <div style="position:absolute;top:0;left:0;width:34px;height:34px;border-radius:9999px;background:#16a34a;border:3px solid #fff;box-shadow:0 3px 8px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:13px;">◎</div>
-      <div style="position:absolute;top:30px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-top:13px solid #16a34a;"></div>
-    </div>`,
-  className: 'gigr-service-pin',
-  iconSize: [34, 44],
-  iconAnchor: [17, 44],
-  popupAnchor: [0, -40],
-})
-
-const viewerIcon = L.divIcon({
-  html: `<div style="position:relative;width:20px;height:20px;">
-      <div class="gigr-ring" style="position:absolute;inset:0;border-radius:9999px;background:rgba(37,99,235,.35);"></div>
-      <div style="position:absolute;top:4px;left:4px;width:12px;height:12px;border-radius:9999px;background:#2563eb;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4);"></div>
-    </div>`,
-  className: 'gigr-user-marker',
-  iconSize: [20, 20],
-  iconAnchor: [10, 10],
-})
-
 /** OSRM/geocode payloads coming back from /location/route. */
 type RouteInfo = {
   distance_km: number | null
@@ -67,13 +40,6 @@ export default function ServiceDetailPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { user } = useAuthStore()
-
-  // Tile config comes from the backend so the URL isn't hardcoded per component.
-  const { data: mapConfig } = useQuery<{ tile_light_url: string; attribution: string }>({
-    queryKey: ['map-config'],
-    queryFn: async () => (await api.get('/location/map-config')).data,
-    staleTime: 24 * 60 * 60 * 1000,
-  })
 
   const { data: service, isLoading: serviceLoading, error: serviceError } = useQuery<Service>({
     queryKey: ['service', id],
@@ -135,13 +101,6 @@ export default function ServiceDetailPage() {
     staleTime: 5 * 60 * 1000,
   })
   const distanceKm = routeInfo?.distance_km ?? null
-
-  // OSRM returns GeoJSON [lon, lat]; Leaflet wants [lat, lon].
-  const routeLine: [number, number][] | null = useMemo(() => {
-    const geometry = routeInfo?.geometry
-    if (!geometry || geometry.length < 2) return null
-    return geometry.map(([lon, lat]) => [lat, lon] as [number, number])
-  }, [routeInfo])
 
   // Services the user has already requested (for the "Requested" indicator)
   const { data: myClientJobs } = useQuery<any[]>({
@@ -350,73 +309,39 @@ export default function ServiceDetailPage() {
             </CardContent>
           </Card>
 
-          {/* Map Location */}
-          {service.latitude && service.longitude && (
-            <Card className="bg-card text-card-foreground border-border overflow-hidden">
-              <div className="p-4 border-b border-gray-100 dark:border-border flex items-center justify-between">
-                <h3 className="font-semibold text-sm flex items-center gap-2">
-                  <MapPin className="w-4 h-4 text-blue-500" />
-                  Service Area
-                </h3>
-                <span className="text-xs text-gray-500 dark:text-muted-foreground bg-gray-100 dark:bg-muted px-2 py-1 rounded-full">
-                  {service.radius_km}km radius
+          {/* Location link to the unified map */}
+          <Card className="bg-card text-card-foreground border-border overflow-hidden">
+            <div className="p-4 border-b border-gray-100 dark:border-border flex items-center justify-between">
+              <h3 className="font-semibold text-sm flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-blue-500" />
+                Service Area
+              </h3>
+              <span className="text-xs text-gray-500 dark:text-muted-foreground bg-gray-100 dark:bg-muted px-2 py-1 rounded-full">
+                {service.radius_km}km radius
+              </span>
+            </div>
+            {distanceKm !== null && (
+              <div className="bg-blue-50 dark:bg-blue-950/40 border-b border-blue-100 dark:border-blue-800 px-4 py-3 flex items-center gap-2">
+                <Navigation className="w-4 h-4 text-blue-500" />
+                <span className="text-sm text-blue-800 dark:text-blue-400 font-medium">
+                  {distanceKm.toFixed(1)} km away
+                  {routeInfo?.duration_min != null &&
+                    ` · ~${Math.round(routeInfo.duration_min)} min drive`}
+                  {routeInfo?.approximate && ' (straight line)'}
                 </span>
               </div>
-              {distanceKm !== null && (
-                <div className="bg-blue-50 dark:bg-blue-950/40 border-b border-blue-100 dark:border-blue-800 px-4 py-3 flex items-center gap-2">
-                  <Navigation className="w-4 h-4 text-blue-500" />
-                  <span className="text-sm text-blue-800 dark:text-blue-400 font-medium">
-                    {distanceKm.toFixed(1)} km away
-                    {routeInfo?.duration_min != null &&
-                      ` · ~${Math.round(routeInfo.duration_min)} min drive`}
-                    {routeInfo?.approximate && ' (straight line)'}
-                  </span>
-                </div>
-              )}
-              <div className="h-56 w-full relative z-0 isolate">
-                <MapContainer center={[service.latitude, service.longitude]} zoom={13} scrollWheelZoom={false} className="h-full w-full">
-                  <TileLayer
-                    attribution={mapConfig?.attribution ?? '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}
-                    url={mapConfig?.tile_light_url ?? 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'}
-                  />
-
-                  {/* How far the provider says they will travel — drawn from the
-                      radius_km they set, which used to be text-only. */}
-                  {Number(service.radius_km) > 0 && (
-                    <Circle
-                      center={[service.latitude, service.longitude]}
-                      radius={Number(service.radius_km) * 1000}
-                      pathOptions={{
-                        color: '#16a34a',
-                        weight: 1.5,
-                        opacity: 0.7,
-                        fillColor: '#16a34a',
-                        fillOpacity: 0.08,
-                      }}
-                    />
-                  )}
-
-                  {latitude && longitude && (
-                    <Marker position={[latitude, longitude]} icon={viewerIcon}>
-                      <Popup>You are here</Popup>
-                    </Marker>
-                  )}
-
-                  {/* Road route from the viewer, when OSRM returned a geometry. */}
-                  {routeLine && (
-                    <Polyline
-                      positions={routeLine}
-                      pathOptions={{ color: '#2563eb', weight: 4, opacity: 0.75 }}
-                    />
-                  )}
-
-                  <Marker position={[service.latitude, service.longitude]} icon={providerIcon}>
-                    <Popup>{service.title}</Popup>
-                  </Marker>
-                </MapContainer>
-              </div>
-            </Card>
-          )}
+            )}
+            <CardContent className="p-4">
+              <Link
+                to={`/dashboard/map?service=${service.id}`}
+                className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-lg border border-gray-200 dark:border-border text-sm font-medium hover:bg-gray-50 dark:hover:bg-muted transition-colors"
+              >
+                <MapPin className="w-4 h-4 text-green-600" />
+                <span>View on Unified Map</span>
+                <ExternalLink className="w-3.5 h-3.5 text-gray-400" />
+              </Link>
+            </CardContent>
+          </Card>
         </div>
       </div>
     </div>
