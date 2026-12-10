@@ -17,7 +17,7 @@ from ....schemas.scope_amendment import (
 )
 from ....services.solana_client import cancel_escrow
 from ....services.wallet import get_user_keypair
-from ....services import paypal_escrow
+from ....services import paypal_escrow, kora_escrow
 from ....core.config import settings
 from solders.pubkey import Pubkey
 from spl.token.instructions import get_associated_token_address
@@ -129,7 +129,14 @@ async def accept_amendment_route(
         )
 
     # If job was funded, we must cancel the old escrow first
-    if job.status in ("funded", "in_progress") and paypal_escrow.uses_paypal(job):
+    if job.status in ("funded", "in_progress") and kora_escrow.uses_kora(job):
+        if await kora_escrow.has_milestone_escrow(db, job):
+            job.price = amendment.new_total_price
+        else:
+            await kora_escrow.refund_for_amendment(db, job)
+            job.price = amendment.new_total_price
+            job.status = "assigned"
+    elif job.status in ("funded", "in_progress") and paypal_escrow.uses_paypal(job):
         if await paypal_escrow.has_milestone_escrow(db, job):
             # Staged job: each milestone is escrowed at its own amount, so a scope
             # change only re-prices the job — held stages stay put and further

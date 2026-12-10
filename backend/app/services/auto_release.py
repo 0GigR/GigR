@@ -24,7 +24,7 @@ from ..crud.user import get_user_by_id
 from ..crud.notification import create_notification
 from .solana_client import release_escrow, ensure_ata_exists, get_platform_payer
 from .wallet import get_user_keypair
-from . import paypal_escrow
+from . import paypal_escrow, kora_escrow
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +34,23 @@ USDC_MINT = Pubkey.from_string(settings.USDC_MINT_DEVNET) if settings.USDC_MINT_
 
 
 async def _release_job(db: AsyncSession, job: Job) -> None:
+    if kora_escrow.uses_kora(job):
+        job_id = job.id
+        client_id = job.client_id
+        job_title = job.title
+        summary = await kora_escrow.release_to_provider(db, job, reason="auto_release")
+        await create_notification(
+            db,
+            user_id=client_id,
+            title="Escrow Auto-Released",
+            message=f'The 1-hour review window for "{job_title}" expired. Kora payout sent to the provider.',
+            link="/dashboard/activity",
+            type="payment",
+        )
+        await db.commit()
+        logger.info(f"[auto_release] paid out job {job_id} via Kora ref {summary.get('kora_payout_reference')}")
+        return
+
     if paypal_escrow.uses_paypal(job):
         # Review window lapsed with no release/dispute: pay the provider via PayPal.
         job_id = job.id
@@ -108,6 +125,20 @@ async def _release_job(db: AsyncSession, job: Job) -> None:
 
 
 async def _release_milestone(db: AsyncSession, ms: JobMilestone, job: Job) -> None:
+    if ms.kora_charge_ref:
+        await kora_escrow.release_milestone(db, job, ms, reason="auto_release")
+        await create_notification(
+            db,
+            user_id=job.client_id,
+            title="Milestone Auto-Released",
+            message=f'The review window for milestone "{ms.title}" expired. Kora payout sent to the provider.',
+            link=f"/dashboard/messages?jobId={job.id}",
+            type="payment",
+        )
+        await db.commit()
+        logger.info(f"[auto_release] auto-released Kora milestone {ms.id} for job {job.id}")
+        return
+
     if ms.paypal_capture_id:
         await paypal_escrow.release_milestone(db, job, ms, reason="auto_release")
         await create_notification(

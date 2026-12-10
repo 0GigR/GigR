@@ -10,7 +10,9 @@ from ....crud.user import (
     delete_user,
 )
 from ....schemas.user import UserUpdate, UserOut, UserLocationUpdate, PublicUserOut
+from ....schemas.job import KoraPayoutVerifyRequest
 from ....models.user import User
+from ....services import kora_escrow
 from fastapi import Body
 import logging
 
@@ -31,6 +33,30 @@ async def update_my_profile(
     db: AsyncSession = Depends(get_db),
 ):
     user = await update_user(db, current_user, updates)
+    return user
+
+
+@router.post("/me/payout-account/verify", response_model=UserOut)
+async def verify_my_kora_payout_account(
+    body: KoraPayoutVerifyRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Resolve and verify the provider's bank or mobile money payout account via Kora."""
+    user = await kora_escrow.verify_and_save_payout_account(
+        db,
+        current_user,
+        payout_type=body.payout_type,
+        bank_code=body.bank_code,
+        bank_name=body.bank_name,
+        account_number=body.account_number,
+        bank_country=body.bank_country,
+        currency=body.currency,
+        mobile_operator=body.mobile_operator,
+        mobile_number=body.mobile_number,
+    )
+    await db.commit()
+    await db.refresh(user)
     return user
 
 
