@@ -14,6 +14,8 @@ import {
 import { Download, Search } from 'lucide-react'
 import api from '@/lib/api'
 import { KIND_LABEL, type LedgerEvent } from '@/lib/paypal'
+import { KORA_KIND_LABEL } from '@/lib/kora'
+import { useRail } from '@/lib/config'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -41,11 +43,12 @@ const KIND_TONE: Record<string, string> = {
   failed: 'bg-red-100 dark:bg-red-950/50 text-red-800 dark:text-red-400',
 }
 
-function KindCell({ value }: ICellRendererParams<LedgerEvent, string>) {
+function KindCell({ value, isKora }: ICellRendererParams<LedgerEvent, string> & { isKora?: boolean }) {
   if (!value) return null
+  const labelMap = isKora ? KORA_KIND_LABEL : KIND_LABEL
   return (
     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${KIND_TONE[value] ?? 'bg-gray-100 dark:bg-muted text-gray-700 dark:text-muted-foreground'}`}>
-      {KIND_LABEL[value] ?? value}
+      {labelMap[value] ?? value}
     </span>
   )
 }
@@ -79,20 +82,24 @@ export function PaymentsLedger({ scope }: { scope: 'admin' | 'mine' }) {
   const [quick, setQuick] = useState('')
   const dark = useIsDark()
 
+  const { rail, isKora } = useRail()
+  const labels = isKora ? KORA_KIND_LABEL : KIND_LABEL
+  const defaultCurrency = isKora ? 'NGN' : 'USD'
+
   const { data, isLoading, isError } = useQuery<AdminLedger>({
-    queryKey: ['payments-ledger', scope],
+    queryKey: ['payments-ledger', scope, rail],
     queryFn: async () => {
       if (scope === 'admin') return (await api.get('/payments/admin/ledger')).data
       const events = (await api.get<LedgerEvent[]>('/payments/mine')).data
       const sum = (k: string) => events.filter((e) => e.kind === k).reduce((a, e) => a + (e.amount ?? 0), 0)
       return {
-        rail: 'paypal',
+        rail,
         totals: {
           captured: sum('captured'),
           paid_out: sum('payout_sent'),
           refunded: sum('refunded'),
           held_in_escrow: Math.max(0, sum('captured') - sum('payout_sent') - sum('refunded')),
-          currency: 'USD',
+          currency: defaultCurrency,
         },
         events,
       }
@@ -104,20 +111,20 @@ export function PaymentsLedger({ scope }: { scope: 'admin' | 'mine' }) {
     () => [
       { field: 'created_at', headerName: 'When', valueFormatter: when, sort: 'desc', width: 190, filter: 'agDateColumnFilter',
         filterValueGetter: (p) => (p.data?.created_at ? new Date(p.data.created_at) : null) },
-      { field: 'kind', headerName: 'Step', cellRenderer: KindCell, width: 170,
-        filterValueGetter: (p) => (p.data?.kind ? KIND_LABEL[p.data.kind] ?? p.data.kind : '') },
+      { field: 'kind', headerName: 'Step', cellRenderer: KindCell, cellRendererParams: { isKora }, width: 170,
+        filterValueGetter: (p) => (p.data?.kind ? labels[p.data.kind] ?? p.data.kind : '') },
       { field: 'job_title', headerName: 'Job', flex: 1.4, minWidth: 180 },
       { field: 'amount', headerName: 'Amount', valueFormatter: money, type: 'rightAligned', filter: 'agNumberColumnFilter', width: 130 },
-      { field: 'status', headerName: 'PayPal status', width: 160 },
-      { field: 'paypal_id', headerName: 'PayPal ID', flex: 1, minWidth: 160, cellClass: 'font-mono text-xs' },
+      { field: 'status', headerName: isKora ? 'Status' : 'PayPal status', width: 160 },
+      { field: 'paypal_id', headerName: isKora ? 'Reference' : 'PayPal ID', flex: 1, minWidth: 160, cellClass: 'font-mono text-xs' },
       { field: 'detail', headerName: 'Detail', flex: 1.6, minWidth: 220 },
     ],
-    [],
+    [isKora, labels],
   )
 
   const defaultColDef = useMemo<ColDef>(() => ({ sortable: true, resizable: true, filter: true, floatingFilter: false }), [])
   const fmt = (n?: number) =>
-    new Intl.NumberFormat(undefined, { style: 'currency', currency: data?.totals.currency || 'USD' }).format(n ?? 0)
+    new Intl.NumberFormat(undefined, { style: 'currency', currency: data?.totals.currency || defaultCurrency }).format(n ?? 0)
 
   if (isLoading) return <Skeleton className="h-64 w-full" />
   if (isError || !data) {
@@ -138,7 +145,7 @@ export function PaymentsLedger({ scope }: { scope: 'admin' | 'mine' }) {
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-gray-400" />
           <Input
             className="pl-8"
-            placeholder="Search job, PayPal id, status…"
+            placeholder={isKora ? 'Search job, reference, status…' : 'Search job, PayPal id, status…'}
             value={quick}
             onChange={(e) => setQuick(e.target.value)}
           />

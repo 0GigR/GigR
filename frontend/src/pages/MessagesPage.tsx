@@ -43,6 +43,8 @@ import ChatMessageContent from '@/components/ChatMessageContent'
 import { cn } from '@/lib/utils'
 import { useRail } from '@/lib/config'
 import { startPayPalCheckout, redirectToPayPal } from '@/lib/paypal'
+import { startKoraCheckout, type KoraCheckoutInit } from '@/lib/kora'
+import { KoraCheckoutModal } from '@/components/KoraCheckoutModal'
 import { MilestonesManager } from '@/components/MilestonesManager'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -458,13 +460,17 @@ export default function MessagesPage() {
     onError: (err: any) => toast.error(extractError(err, 'Failed to release payment')),
   })
 
-  // Which rail funds escrow: PayPal approval redirect, Kora, Solana, or none.
-  const { isPayPal, isNone, isSolana } = useRail()
+  // Which rail funds escrow: Kora client modal, PayPal approval redirect, Solana, or none.
+  const { isPayPal, isNone, isKora, isSolana } = useRail()
+  const [koraCheckout, setKoraCheckout] = useState<{ checkout: KoraCheckoutInit; title?: string } | null>(null)
 
   const fundEscrowMutation = useMutation({
     mutationFn: async (jobId: string) => {
       if (isNone) {
         throw new Error('Payments are not configured on this build.')
+      }
+      if (isKora) {
+        return { koraCheckout: await startKoraCheckout(jobId) }
       }
       if (isPayPal) {
         // The client approves on PayPal, then returns to /dashboard/paypal/return
@@ -475,7 +481,11 @@ export default function MessagesPage() {
       return { checkout: null }
     },
     onSuccess: (res) => {
-      if (res?.checkout) {
+      if (isKora && res && 'koraCheckout' in res && res.koraCheckout) {
+        setKoraCheckout({ checkout: res.koraCheckout, title: selectedJob?.title })
+        return
+      }
+      if (res && 'checkout' in res && res.checkout) {
         toast.success('Opening PayPal to approve your payment…')
         redirectToPayPal(res.checkout)
         return
@@ -1499,6 +1509,19 @@ export default function MessagesPage() {
           </div>
         </DialogContent>
       </Dialog>
+      {isKora && (
+        <KoraCheckoutModal
+          checkout={koraCheckout?.checkout ?? null}
+          jobTitle={koraCheckout?.title}
+          onClose={() => setKoraCheckout(null)}
+          onFunded={() => {
+            queryClient.invalidateQueries({ queryKey: ['myJobsForMessages'] })
+            if (selectedJob?.id) {
+              api.get(`/jobs/${selectedJob.id}`).then((jobRes) => setSelectedJob(jobRes.data)).catch(() => {})
+            }
+          }}
+        />
+      )}
     </div>
   )
 }
