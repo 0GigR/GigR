@@ -9,11 +9,42 @@ when Pydantic or model property accessors call geoalchemy2.shape.to_shape.
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Optional, Tuple
 
 from geoalchemy2.elements import WKBElement, WKTElement
 from geoalchemy2.shape import to_shape
+
+
+def valid_coordinates(latitude: Any, longitude: Any) -> Tuple[Optional[float], Optional[float]]:
+    """Return finite (lat, lon) if valid and not the (0, 0) placeholder, else (None, None)."""
+    if latitude is None or longitude is None:
+        return None, None
+    try:
+        lat_f = float(latitude)
+        lon_f = float(longitude)
+    except (TypeError, ValueError):
+        return None, None
+    if not (math.isfinite(lat_f) and math.isfinite(lon_f)):
+        return None, None
+    if abs(lat_f) > 90.0 or abs(lon_f) > 180.0:
+        return None, None
+    if lat_f == 0.0 and lon_f == 0.0:
+        return None, None
+    return lat_f, lon_f
+
+
+def attach_poster_coordinates(
+    listing: Any,
+    poster_lat: Any,
+    poster_lng: Any,
+) -> Any:
+    """Attach transient poster coordinates to a listing without mutating its stored location."""
+    lat_f, lon_f = valid_coordinates(poster_lat, poster_lng)
+    listing.poster_latitude = lat_f
+    listing.poster_longitude = lon_f
+    return listing
 
 
 def to_wkt_point(latitude: Optional[float], longitude: Optional[float]) -> Optional[WKTElement]:

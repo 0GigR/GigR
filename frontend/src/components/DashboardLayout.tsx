@@ -46,6 +46,7 @@ import {
   X,
   RefreshCw,
   ChevronLeft,
+  Map as MapIcon,
 } from 'lucide-react'
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -170,6 +171,7 @@ export default function DashboardLayout() {
     { to: '/dashboard', icon: LayoutDashboard, label: 'Home', end: true },
     { to: '/dashboard/jobs', icon: Briefcase, label: 'Jobs' },
     { to: '/dashboard/services', icon: Wrench, label: 'Services' },
+    { to: '/dashboard/map', icon: MapIcon, label: 'Map' },
     { to: '/dashboard/messages', icon: MessageSquare, label: 'Messages' },
     { to: '/dashboard/activity', icon: Clock, label: 'Activity' },
     { to: '/dashboard/profile', icon: User, label: 'Profile' },

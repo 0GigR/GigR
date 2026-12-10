@@ -23,7 +23,6 @@ import { useAuthStore } from '@/store/authStore'
 import { useRadiusStore } from '@/store/radiusStore'
 import UserChip from '@/components/UserChip'
 import { MilestonesManager } from '@/components/MilestonesManager'
-import { MapExplorer } from '@/components/map/MapExplorer'
 import { useGeolocation } from '@/hooks/useGeolocation'
 import {
   Plus, Send, Shield, CheckCircle, Star, Play, UserPlus, Edit2,
@@ -33,6 +32,7 @@ import {
 import type { ReactNode } from 'react'
 import type { components } from '@/types/api'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { NoRailPaymentButton } from '@/components/NoRailPaymentButton'
 import { ImageViewer } from '@/components/ImageViewer'
 import ChatMessageContent from '@/components/ChatMessageContent'
 import { useInView } from 'react-intersection-observer'
@@ -124,17 +124,21 @@ export default function JobsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const tabParam = searchParams.get('tab')
-  const [activeTab, setActiveTab] = useState<'open' | 'mine' | 'map'>(
-    tabParam === 'map' ? 'map' : tabParam === 'mine' ? 'mine' : 'open'
+  const [activeTab, setActiveTab] = useState<'open' | 'mine'>(
+    tabParam === 'mine' ? 'mine' : 'open'
   )
   const [myJobGroupFilter, setMyJobGroupFilter] = useState<string>('all')
 
   useEffect(() => {
     const requestedTab = searchParams.get('tab')
-    if (requestedTab === 'map' || requestedTab === 'mine' || requestedTab === 'open') {
+    if (requestedTab === 'map') {
+      navigate('/dashboard/map?type=jobs', { replace: true })
+      return
+    }
+    if (requestedTab === 'mine' || requestedTab === 'open') {
       setActiveTab(requestedTab)
     }
-  }, [searchParams])
+  }, [searchParams, navigate])
 
   // Radius (km) connected to global radiusStore.
   const { radiusKm: mapRadius, setRadiusKm: setMapRadius } = useRadiusStore()
@@ -450,11 +454,14 @@ export default function JobsPage() {
     onError: (err: any) => toast.error(extractError(err, 'Assign failed')),
   })
 
-  // Which rail funds escrow: PayPal approval redirect, or the on-chain Solana call.
-  const { isPayPal } = useRail()
+  // Which rail funds escrow: PayPal approval redirect, Kora, Solana, or none.
+  const { isPayPal, isNone, isKora, isSolana } = useRail()
 
   const fundMutation = useMutation({
     mutationFn: async (jobId: string) => {
+      if (isNone) {
+        throw new Error('Payments are not configured on this build.')
+      }
       if (isPayPal) {
         // Create a PayPal order; the client approves it on PayPal, then returns
         // to /dashboard/paypal/return where it's captured into escrow.
@@ -470,7 +477,7 @@ export default function JobsPage() {
         return
       }
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      toast.success('Escrow funded on Solana!')
+      toast.success(isSolana ? 'Escrow funded on Solana!' : 'Escrow funded!')
     },
     onError: (err: any) => toast.error(extractError(err, 'Funding failed')),
   })
@@ -486,6 +493,18 @@ export default function JobsPage() {
     onError: (err: any) => toast.error(extractError(err, 'Release failed')),
   })
 
+  const completeMutation = useMutation({
+    mutationFn: async (jobId: string) => {
+      await api.post(`/jobs/${jobId}/complete`)
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      queryClient.invalidateQueries({ queryKey: ['myJobs'] })
+      toast.success('Job marked as completed!')
+    },
+    onError: (err: any) => toast.error(extractError(err, 'Could not complete job')),
+  })
+
   const vouchMutation = useMutation({
     mutationFn: async (jobId: string) => {
       await api.post('/vouches/', { job_id: jobId })
@@ -493,8 +512,14 @@ export default function JobsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
       queryClient.invalidateQueries({ queryKey: ['myVouchJobIds'] })
-      toast.success(isPayPal ? 'Vouch recorded — verified by the PayPal payout.' : 'Vouch recorded – cNFT minting...')
-      if (!isPayPal) setTimeout(() => {
+      toast.success(
+        isPayPal
+          ? 'Vouch recorded — verified by the PayPal payout.'
+          : isSolana
+          ? 'Vouch recorded – cNFT minting...'
+          : 'Vouch recorded.',
+      )
+      if (isSolana) setTimeout(() => {
         queryClient.invalidateQueries({ queryKey: ['jobs'] })
         queryClient.invalidateQueries({ queryKey: ['myVouchJobIds'] })
         toast.success('cNFT minted on Solana!', { id: 'cnft-minted' })
@@ -930,12 +955,20 @@ export default function JobsPage() {
         )}
       </div>
 
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'open' | 'mine' | 'map')}>
-        <TabsList>
-          <TabsTrigger value="open"><List className="w-3.5 h-3.5 mr-1.5" />Open Jobs</TabsTrigger>
-          <TabsTrigger value="mine">My Jobs</TabsTrigger>
-          <TabsTrigger value="map"><Map className="w-3.5 h-3.5 mr-1.5" />Map</TabsTrigger>
-        </TabsList>
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'open' | 'mine')}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TabsList>
+            <TabsTrigger value="open"><List className="w-3.5 h-3.5 mr-1.5" />Open Jobs</TabsTrigger>
+            <TabsTrigger value="mine">My Jobs</TabsTrigger>
+          </TabsList>
+          <Link
+            to="/dashboard/map?type=jobs"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-border text-xs font-medium text-gray-700 dark:text-foreground hover:bg-gray-50 dark:hover:bg-muted transition-colors"
+          >
+            <Map className="w-3.5 h-3.5" />
+            <span>Open Map</span>
+          </Link>
+        </div>
 
         <TabsContent value="open" className="mt-6">
           <motion.div 
@@ -987,6 +1020,9 @@ export default function JobsPage() {
                   vouchPending={vouchMutation.isPending}
                   onSubmitWork={submitWorkMutation.mutate}
                   submitWorkPending={submitWorkMutation.isPending}
+                  onComplete={completeMutation.mutate}
+                  completePending={completeMutation.isPending}
+                  isNoneRail={isNone}
                   acceptPending={acceptMutation.isPending}
                 />
                 </motion.div>
@@ -1102,6 +1138,9 @@ export default function JobsPage() {
                             acceptPending={acceptMutation.isPending}
                             onSubmitWork={submitWorkMutation.mutate}
                             submitWorkPending={submitWorkMutation.isPending}
+                            onComplete={completeMutation.mutate}
+                            completePending={completeMutation.isPending}
+                            isNoneRail={isNone}
                           />
                         </motion.div>
                       ))}
@@ -1127,24 +1166,6 @@ export default function JobsPage() {
           )}
         </TabsContent>
 
-        {/* Map Tab */}
-        <TabsContent value="map" className="mt-6">
-          {geo.latitude && geo.longitude ? (
-            <MapExplorer
-              latitude={geo.latitude}
-              longitude={geo.longitude}
-              type="jobs"
-              radiusKm={mapRadius}
-              onRadiusChange={setMapRadius}
-            />
-          ) : (
-            <div className="text-center py-16 text-gray-500 dark:text-muted-foreground border border-dashed rounded-xl">
-              <Map className="w-10 h-10 mx-auto mb-3 text-gray-300" />
-              <p className="font-medium">Location access needed</p>
-              <p className="text-sm mt-1">Allow location access in your browser to see jobs on the map.</p>
-            </div>
-          )}
-        </TabsContent>
       </Tabs>
 
       {/* Create Job Dialog */}
@@ -1167,7 +1188,7 @@ export default function JobsPage() {
             <PriceInput placeholder="Price *" value={formData.price} onChange={v => setFormData({...formData, price: v})} />
             {/* Live NGN → USD (USDC on Solana) conversion hint (only when entering in Naira; the
                 PriceInput already shows the ₦ equivalent in other currencies) */}
-            {displayCode === 'NGN' && ngnRate && formData.price && parseFloat(formData.price) > 0 && (
+            {(isPayPal || isSolana) && displayCode === 'NGN' && ngnRate && formData.price && parseFloat(formData.price) > 0 && (
               <p className="text-xs text-gray-500 dark:text-muted-foreground -mt-2">
                 {fmtPrice(parseFloat(formData.price))} ≈{' '}
                 <span className="font-medium text-green-700 dark:text-green-400">
@@ -1369,15 +1390,19 @@ export default function JobsPage() {
                       {/* Action buttons */}
                       <div className="flex items-center gap-1">
                         {isClient && m.status === 'pending' && (
-                          <Button
-                            size="sm"
-                            className="h-7 text-xs bg-black text-white dark:bg-white dark:text-black hover:bg-gray-800 dark:hover:bg-gray-200"
-                            onClick={() => fundMilestoneMutation.mutate(m.id)}
-                            disabled={fundMilestoneMutation.isPending}
-                          >
-                            {fundMilestoneMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : null}
-                            {isPayPal ? 'Fund with PayPal' : 'Fund Escrow'}
-                          </Button>
+                          isNone ? (
+                            <NoRailPaymentButton label="Fund Milestone" />
+                          ) : (
+                            <Button
+                              size="sm"
+                              className="h-7 text-xs bg-black text-white dark:bg-white dark:text-black hover:bg-gray-800 dark:hover:bg-gray-200"
+                              onClick={() => fundMilestoneMutation.mutate(m.id)}
+                              disabled={fundMilestoneMutation.isPending}
+                            >
+                              {fundMilestoneMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : null}
+                              {isPayPal ? 'Fund with PayPal' : 'Fund Escrow'}
+                            </Button>
+                          )
                         )}
                         {/* Provider: Deliver Milestone */}
                         {!isClient && m.status === 'funded' && (
@@ -1623,12 +1648,20 @@ export default function JobsPage() {
         }
         description={
           confirmAction?.type === 'fund'
-            ? (isPayPal
+            ? (isNone
+              ? 'Payments are not configured on this build.'
+              : isPayPal
               ? `Fund "${confirmAction?.title}" through PayPal? You'll approve the payment on PayPal and it is held in escrow until you release it.`
+              : isKora
+              ? `Fund "${confirmAction?.title}" via NGN escrow?`
               : `Are you sure you want to fund "${confirmAction?.title}"? USDC will be locked in a smart contract.`)
             : confirmAction?.type === 'release'
-            ? (isPayPal
+            ? (isNone
+              ? 'Payments are not configured on this build.'
+              : isPayPal
               ? `Release payment for "${confirmAction?.title}"? The held funds will be sent to the provider's PayPal account.`
+              : isKora
+              ? `Release payment for "${confirmAction?.title}" to the provider?`
               : `Are you sure you want to release payment for "${confirmAction?.title}"? This will transfer USDC to the provider.`)
             : confirmAction?.type === 'accept'
             ? `Accept "${confirmAction?.title}"? The client can then fund the escrow.`
@@ -1673,7 +1706,7 @@ function JobCard({
   hasApplied, hasVouched, onImageClick,
   distanceKm, categoryName,
   applyPending, assignPending, fundPending, releasePending, vouchPending, acceptPending,
-  onSubmitWork, submitWorkPending,
+  onSubmitWork, submitWorkPending, onComplete, completePending, isNoneRail,
 }: {
   job: Job
   user: any
@@ -1701,6 +1734,9 @@ function JobCard({
   acceptPending?: boolean
   onSubmitWork?: (jobId: string) => void
   submitWorkPending?: boolean
+  onComplete?: (jobId: string) => void
+  completePending?: boolean
+  isNoneRail?: boolean
 }) {
   const isClient = user?.id === job.client_id
   const isProvider = user?.id === job.provider_id
@@ -1837,6 +1873,13 @@ function JobCard({
               <MapPin className="w-3 h-3" /> {distanceKm < 1 ? `${Math.round(distanceKm * 1000)} m` : `${distanceKm} km`} away
             </span>
           )}
+          <Link
+            to={`/dashboard/map?job=${job.id}`}
+            onClick={(e: React.MouseEvent) => e.stopPropagation()}
+            className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline px-1.5 py-0.5"
+          >
+            <MapPin className="w-3 h-3" /> View on map
+          </Link>
           {hasApplied && (
             <span className="inline-flex items-center gap-1 text-xs bg-black text-white px-2 py-0.5 rounded-full">
               <CheckCircle className="w-3 h-3" /> You applied
@@ -1934,23 +1977,49 @@ function JobCard({
             <Button size="sm" variant="outline" className="border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40" onClick={() => onCancel(job.id, job.title)}>
               Cancel
             </Button>
-            <Button size="sm" onClick={() => onFund(job.id)} disabled={fundPending} className="bg-green-600 text-white">
-              {fundPending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Shield className="w-3 h-3 mr-1" />}
-              {fundPending ? 'Funding...' : 'Fund Escrow'}
-            </Button>
+            {isNoneRail ? (
+              <>
+                <NoRailPaymentButton label="Fund Escrow" />
+                {onComplete && (
+                  <Button size="sm" onClick={() => onComplete(job.id)} disabled={completePending} className="bg-emerald-600 hover:bg-emerald-700 text-white">
+                    {completePending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <CheckCircle className="w-3 h-3 mr-1" />}
+                    Mark Complete
+                  </Button>
+                )}
+              </>
+            ) : (
+              <Button size="sm" onClick={() => onFund(job.id)} disabled={fundPending} className="bg-green-600 text-white">
+                {fundPending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Shield className="w-3 h-3 mr-1" />}
+                {fundPending ? 'Funding...' : 'Fund Escrow'}
+              </Button>
+            )}
           </>
         )}
         {(job.status === 'funded' || job.status === 'in_progress' || job.status === 'submitted') && isClient && (
           <>
-            <Button
-              size="sm"
-              onClick={() => onRelease(job.id)}
-              disabled={releasePending}
-              className={job.status === 'submitted' ? "bg-emerald-600 hover:bg-emerald-700 text-white font-mono text-xs" : "bg-black hover:bg-gray-800 dark:hover:bg-muted text-white font-mono text-xs"}
-            >
-              {releasePending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <CheckCircle className="w-3 h-3 mr-1" />}
-              {releasePending ? 'Releasing...' : job.status === 'submitted' ? 'Approve & Release' : 'Release Funds'}
-            </Button>
+            {isNoneRail ? (
+              onComplete && (
+                <Button
+                  size="sm"
+                  onClick={() => onComplete(job.id)}
+                  disabled={completePending}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-mono text-xs"
+                >
+                  {completePending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <CheckCircle className="w-3 h-3 mr-1" />}
+                  {completePending ? 'Completing...' : 'Mark Complete'}
+                </Button>
+              )
+            ) : (
+              <Button
+                size="sm"
+                onClick={() => onRelease(job.id)}
+                disabled={releasePending}
+                className={job.status === 'submitted' ? "bg-emerald-600 hover:bg-emerald-700 text-white font-mono text-xs" : "bg-black hover:bg-gray-800 dark:hover:bg-muted text-white font-mono text-xs"}
+              >
+                {releasePending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <CheckCircle className="w-3 h-3 mr-1" />}
+                {releasePending ? 'Releasing...' : job.status === 'submitted' ? 'Approve & Release' : 'Release Funds'}
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -1992,7 +2061,7 @@ function JobCard({
             <Play className="w-3 h-3 mr-1" /> Start Working
           </Button>
         )}
-        {(job.status === 'funded' || job.status === 'in_progress') && isProvider && onSubmitWork && (
+        {(job.status === 'funded' || job.status === 'in_progress' || (isNoneRail && job.status === 'assigned')) && isProvider && onSubmitWork && (
           <Button
             size="sm"
             variant="outline"

@@ -69,9 +69,19 @@ async def search_nearby_services(
     category_id: Optional[str] = Query(None),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    include_unlocated: bool = Query(False, description="Include active services with no resolvable coordinates"),
     db: AsyncSession = Depends(get_db),
 ):
-    return await get_services_nearby(db, lat, lon, radius, category_id=uuid.UUID(category_id) if category_id else None, limit=limit, offset=offset)
+    return await get_services_nearby(
+        db,
+        lat,
+        lon,
+        radius,
+        category_id=uuid.UUID(category_id) if category_id else None,
+        limit=limit,
+        offset=offset,
+        include_unlocated=include_unlocated,
+    )
 
 
 @router.get("/search/text", response_model=list[ServiceOut])

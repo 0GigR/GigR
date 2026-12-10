@@ -855,6 +855,8 @@ async def _handle_find_service(task: AgentTask, db: AsyncSession) -> Dict[str, A
                 "outside_radius": is_outside,
                 "latitude": float(s.latitude) if s.latitude is not None else None,
                 "longitude": float(s.longitude) if s.longitude is not None else None,
+                "poster_latitude": float(providers_map[s.provider_id].location_lat) if providers_map.get(s.provider_id) and providers_map[s.provider_id].location_lat is not None else None,
+                "poster_longitude": float(providers_map[s.provider_id].location_lng) if providers_map.get(s.provider_id) and providers_map[s.provider_id].location_lng is not None else None,
                 "provider_id": str(s.provider_id) if s.provider_id else None,
                 "provider_name": providers_map.get(s.provider_id).display_name if providers_map.get(s.provider_id) else None,
                 "provider_avatar": providers_map.get(s.provider_id).profile_image_url if providers_map.get(s.provider_id) else None,
@@ -1030,6 +1032,8 @@ async def _handle_find_job(task: AgentTask, db: AsyncSession) -> Dict[str, Any]:
                 "outside_radius": is_outside,
                 "latitude": float(j.latitude) if j.latitude is not None else None,
                 "longitude": float(j.longitude) if j.longitude is not None else None,
+                "poster_latitude": float(clients_map[j.client_id].location_lat) if clients_map.get(j.client_id) and clients_map[j.client_id].location_lat is not None else None,
+                "poster_longitude": float(clients_map[j.client_id].location_lng) if clients_map.get(j.client_id) and clients_map[j.client_id].location_lng is not None else None,
                 "client_id": str(j.client_id) if j.client_id else None,
                 "client_name": clients_map.get(j.client_id).display_name if clients_map.get(j.client_id) else None,
                 "client_avatar": clients_map.get(j.client_id).profile_image_url if clients_map.get(j.client_id) else None,
@@ -1692,7 +1696,16 @@ async def _handle_payment(task: AgentTask, db: AsyncSession) -> Dict[str, Any]:
     # PayPal rail: do all the legwork — create the checkout — and hand the human
     # a one-tap approval link. The charge still needs their approval in PayPal.
     from ....core.rail import current_rail as _current_rail
-    if _current_rail() == "paypal" and job.status == "assigned" and job.provider_id:
+    rail_now = _current_rail()
+    if rail_now == "none":
+        await _log(
+            db,
+            task.id,
+            "warning",
+            "Payments are not configured on this deployment, so escrow cannot be funded.",
+        )
+        return {"status": "not_configured", "payment_moved": False, "job_id": str(job.id)}
+    if rail_now == "paypal" and job.status == "assigned" and job.provider_id:
         from fastapi import HTTPException as _HTTPException
         from ....crud.user import get_user_by_id as _get_user
         from ....services import paypal_escrow as _escrow
@@ -1764,7 +1777,24 @@ async def _handle_check_wallet(task: AgentTask, db: AsyncSession) -> Dict[str, A
     current_user = user_res.scalar_one_or_none()
 
     from ....core.rail import current_rail as _current_rail
-    if _current_rail() == "paypal":
+    rail_now = _current_rail()
+    if rail_now == "none":
+        await _log(
+            db,
+            task.id,
+            "info",
+            "Payments are not configured on this deployment. Jobs can still be posted, assigned, and completed.",
+        )
+        return {"rail": "none", "payment_configured": False}
+    if rail_now == "kora":
+        await _log(
+            db,
+            task.id,
+            "info",
+            "Payments run on the Kora NGN rail.",
+        )
+        return {"rail": "kora"}
+    if rail_now == "paypal":
         linked = bool(current_user and current_user.paypal_email)
         await _log(
             db,

@@ -5,15 +5,34 @@ from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from geoalchemy2 import functions as geo_func
 from ..models.service import ServiceListing
+from ..models.user import User
 from ..schemas.service import ServiceCreate, ServiceUpdate
-from ..core.geo import to_wkt_point
+from ..core.geo import attach_poster_coordinates, to_wkt_point
 
 # Vouched providers are treated as this many km closer in nearby rankings.
 SERVICE_VOUCH_DISTANCE_BOOST_KM = 3.0
 
+async def _attach_service_poster_locations(db: AsyncSession, services: List[ServiceListing]) -> List[ServiceListing]:
+    """Attach each provider's current live coordinates without copying onto the service row."""
+    provider_ids = list({s.provider_id for s in services if getattr(s, "provider_id", None)})
+    if not provider_ids:
+        return services
+    rows = (await db.execute(
+        select(User.id, User.location_lat, User.location_lng).where(User.id.in_(provider_ids))
+    )).all()
+    coords_by_user = {uid: (lat, lng) for uid, lat, lng in rows}
+    for svc in services:
+        lat, lng = coords_by_user.get(svc.provider_id, (None, None))
+        attach_poster_coordinates(svc, lat, lng)
+    return services
+
+
 async def get_service_by_id(db: AsyncSession, service_id: UUID) -> ServiceListing | None:
     result = await db.execute(select(ServiceListing).where(ServiceListing.id == service_id))
-    return result.scalar_one_or_none()
+    svc = result.scalar_one_or_none()
+    if svc is not None:
+        await _attach_service_poster_locations(db, [svc])
+    return svc
 
 async def get_services_by_provider(db: AsyncSession, provider_id: UUID, limit: int = 20, offset: int = 0) -> List[ServiceListing]:
     result = await db.execute(
@@ -22,7 +41,7 @@ async def get_services_by_provider(db: AsyncSession, provider_id: UUID, limit: i
         .limit(limit)
         .offset(offset)
     )
-    return result.scalars().all()
+    return await _attach_service_poster_locations(db, list(result.scalars().all()))
 
 async def get_services_nearby(
     db: AsyncSession,
@@ -31,7 +50,8 @@ async def get_services_nearby(
     radius_km: float = 5.0,
     category_id: UUID | None = None,
     limit: int = 20,
-    offset: int = 0
+    offset: int = 0,
+    include_unlocated: bool = False,
 ) -> List[ServiceListing]:
     """Nearby services, ranked for the marketplace browse list.
 
@@ -42,10 +62,11 @@ async def get_services_nearby(
     """
     from ..models.vouch import Vouch
 
-    # Distance in meters using PostGIS
+    # Distance in meters using PostGIS (falling back to provider live location if unset)
     point = f"SRID=4326;POINT({longitude} {latitude})"
+    effective_location = func.coalesce(ServiceListing.location, User.last_location)
     distance_col = geo_func.ST_Distance(
-        ServiceListing.location,
+        effective_location,
         func.ST_GeogFromText(point)
     ).label("distance")
 
@@ -61,17 +82,17 @@ async def get_services_nearby(
         ServiceListing.is_active.isnot(False),
     ]
     if radius_km and radius_km > 0:
-        conditions.append(
-            geo_func.ST_DWithin(
-                ServiceListing.location,
-                func.ST_GeogFromText(point),
-                radius_km * 1000,
-            )
+        within = geo_func.ST_DWithin(
+            effective_location,
+            func.ST_GeogFromText(point),
+            radius_km * 1000,
         )
+        conditions.append(or_(effective_location.is_(None), within) if include_unlocated else within)
 
-    query = select(ServiceListing, distance_col, vouch_counts.c.cnt).where(
+    query = select(ServiceListing, distance_col, vouch_counts.c.cnt, User.location_lat, User.location_lng).where(
         *conditions,
     )
+    query = query.outerjoin(User, ServiceListing.provider_id == User.id)
     query = query.outerjoin(vouch_counts, vouch_counts.c.vouchee_id == ServiceListing.provider_id)
 
     if category_id:
@@ -79,12 +100,17 @@ async def get_services_nearby(
 
     rows = (await db.execute(query)).all()
     ranked = []
-    for svc, dist_m, vouch_count in rows:
-        dist_km = (dist_m or 0) / 1000
-        # Expose the true distance (not the vouch-boosted ranking value) so the
-        # UI can show "1.2 km away" honestly.
-        svc.distance_km = round(dist_km, 2)
-        effective_km = dist_km + (SERVICE_VOUCH_DISTANCE_BOOST_KM if (vouch_count or 0) == 0 else 0)
+    for svc, dist_m, vouch_count, poster_lat, poster_lng in rows:
+        attach_poster_coordinates(svc, poster_lat, poster_lng)
+        if dist_m is None:
+            svc.distance_km = None
+            effective_km = float("inf")
+        else:
+            dist_km = dist_m / 1000
+            # Expose the true distance (not the vouch-boosted ranking value) so the
+            # UI can show "1.2 km away" honestly.
+            svc.distance_km = round(dist_km, 2)
+            effective_km = dist_km + (SERVICE_VOUCH_DISTANCE_BOOST_KM if (vouch_count or 0) == 0 else 0)
         created = svc.created_at.replace(tzinfo=timezone.utc) if svc.created_at and svc.created_at.tzinfo is None else svc.created_at
         ranked.append((effective_km, created, svc))
     ranked.sort(key=lambda t: (t[0], -(t[1].timestamp() if t[1] else 0)))
