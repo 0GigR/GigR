@@ -43,6 +43,11 @@ async def public_config() -> Dict[str, Any]:
         "payment_rail": rail,
         "default_rail": settings.default_rail,
         "available_rails": settings.available_rails,
+        "kora": {
+            "enabled": settings.kora_enabled and rail != "none",
+            "public_key": settings.KORA_PUBLIC_KEY if (settings.kora_enabled and rail == "kora") else None,
+            "currency": "NGN",
+        },
         "solana": {"enabled": settings.solana_enabled},
         "paypal": {
             "enabled": settings.paypal_enabled,
@@ -54,6 +59,7 @@ async def public_config() -> Dict[str, Any]:
             "wallet": rail == "solana",
             "onchain_vouches": rail == "solana",
             "paypal_checkout": rail == "paypal",
+            "kora_checkout": rail == "kora",
         },
     }
 

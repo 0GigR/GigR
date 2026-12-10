@@ -1,9 +1,9 @@
 """Per-request payment rail.
 
-The frontend build (``VITE_PAYMENT_RAIL``) sends ``X-Payment-Rail: paypal|solana``
+The frontend build (``VITE_PAYMENT_RAIL``) sends ``X-Payment-Rail: kora|solana|paypal|none``
 on every request. A middleware stores it here for the duration of the request and
-code asks ``current_rail()``. There is no backend setting for the rail; anything
-running outside a request (workers, cron) gets ``settings.default_rail``.
+code asks ``current_rail()``. Anything running outside a request (workers, cron)
+gets ``settings.default_rail``.
 
 A job's money stays on the rail that funded it (``Job.payment_rail``); this only
 decides which rail a *new* action uses and which UI the caller sees.
@@ -14,6 +14,7 @@ from typing import Optional
 from .config import settings
 
 RAIL_HEADER = "x-payment-rail"
+VALID_RAILS = ("kora", "solana", "paypal", "none")
 
 _request_rail: ContextVar[Optional[str]] = ContextVar("request_payment_rail", default=None)
 _request_origin: ContextVar[Optional[str]] = ContextVar("request_frontend_origin", default=None)
@@ -22,7 +23,7 @@ _request_origin: ContextVar[Optional[str]] = ContextVar("request_frontend_origin
 def set_request_rail(value: Optional[str]):
     """Record the caller's chosen rail; returns the token for ``reset_request_rail``."""
     value = (value or "").strip().lower()
-    if value not in ("paypal", "solana"):
+    if value not in VALID_RAILS:
         value = None
     return _request_rail.set(value)
 

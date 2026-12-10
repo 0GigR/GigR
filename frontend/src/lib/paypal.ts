@@ -1,4 +1,5 @@
 import api from '@/lib/api'
+import type { PaymentRail } from '@/lib/rail'
 
 /** Result of POST /jobs/{id}/paypal/checkout. */
 export interface PayPalCheckout {
@@ -11,7 +12,7 @@ export interface PayPalCheckout {
 
 /** Where this job's money is, plus every PayPal step (GET /jobs/{id}/payment). */
 export interface JobPayment {
-  rail: 'paypal' | 'solana'
+  rail: PaymentRail
   state: 'unfunded' | 'awaiting_approval' | 'escrowed' | 'released' | 'refunded'
   amount: number | null
   currency: string
