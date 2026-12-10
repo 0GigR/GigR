@@ -1705,6 +1705,51 @@ async def _handle_payment(task: AgentTask, db: AsyncSession) -> Dict[str, Any]:
             "Payments are not configured on this deployment, so escrow cannot be funded.",
         )
         return {"status": "not_configured", "payment_moved": False, "job_id": str(job.id)}
+    if rail_now == "kora" and job.status == "assigned" and job.provider_id:
+        from fastapi import HTTPException as _HTTPException
+        from ....crud.user import get_user_by_id as _get_user
+        from ....services import kora_escrow as _kora
+
+        payer_res = await db.execute(select(User).where(User.id == task.user_id))
+        payer = payer_res.scalar_one_or_none()
+        provider = await _get_user(db, job.provider_id)
+        if not payer or not provider:
+            await _log(db, task.id, "warning", "Client or provider account could not be loaded for checkout.")
+            return {"status": "blocked", "payment_moved": False}
+        try:
+            checkout = await _kora.start_checkout(db, job, payer, provider)
+            await db.commit()
+        except _HTTPException as exc:
+            await db.rollback()
+            await _log(db, task.id, "warning", f"I couldn't prepare Kora checkout for “{job.title}”: {exc.detail}")
+            return {"status": "blocked", "payment_moved": False, "reason": str(exc.detail)}
+
+        await _log(
+            db, task.id, "warning",
+            f"I've prepared Kora checkout for “{job.title}” — {checkout['currency']} {checkout['amount']:,.2f} "
+            f"for {provider.display_name}. Confirm in the Kora modal to complete payment: "
+            f"[Open job & pay](/dashboard/jobs?jobId={job.id})",
+            data={"action_payload": {
+                "type": "approve_payment",
+                "rail": "kora",
+                "job_id": str(job.id),
+                "amount": checkout["amount"],
+                "currency": checkout["currency"],
+                "recipient": provider.display_name,
+                "reference": checkout["reference"],
+                "options": [
+                    {"label": "Open job to confirm payment", "action": f"open_job:{job.id}"},
+                    {"label": "Cancel", "action": "cancel"},
+                ],
+            }},
+        )
+        return {
+            "status": "pending_user_approval",
+            "payment_moved": False,
+            "rail": "kora",
+            "job_id": str(job.id),
+            "reference": checkout["reference"],
+        }
     if rail_now == "paypal" and job.status == "assigned" and job.provider_id:
         from fastapi import HTTPException as _HTTPException
         from ....crud.user import get_user_by_id as _get_user
@@ -1787,13 +1832,18 @@ async def _handle_check_wallet(task: AgentTask, db: AsyncSession) -> Dict[str, A
         )
         return {"rail": "none", "payment_configured": False}
     if rail_now == "kora":
+        from ....services import kora_escrow as _kora
+        verified = _kora.is_beneficiary_verified(current_user)
         await _log(
             db,
             task.id,
-            "info",
-            "Payments run on the Kora NGN rail.",
+            "success" if verified else "warning",
+            f"Your Kora payout account ({current_user.kora_account_name}) is verified."
+            if verified else
+            "No verified Kora bank or mobile money account linked yet. Verify your payout details in "
+            "[Profile](/dashboard/profile) so released payments can be sent to you.",
         )
-        return {"rail": "kora"}
+        return {"rail": "kora", "payout_verified": verified}
     if rail_now == "paypal":
         linked = bool(current_user and current_user.paypal_email)
         await _log(

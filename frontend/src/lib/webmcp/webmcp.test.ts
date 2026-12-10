@@ -337,7 +337,7 @@ describe('fund_escrow / release_escrow', () => {
 
   it('releases a funded job to the provider', async () => {
     const { api, calls } = makeApi({
-      onGet: () => jobWith({ status: 'funded' }),
+      onGet: (url) => (url === '/config/public' ? { payment_rail: 'solana' } : jobWith({ status: 'funded' })),
       onPost: (url) => (url.endsWith('/release') ? { ...ASSIGNED_JOB, status: 'completed' } : ASSIGNED_JOB),
     })
     const tools = createGigrWebMCPTools({ api, currentUser: loggedInState(USER).currentUser })
@@ -759,5 +759,82 @@ describe('createRegistrar (auth gating)', () => {
     registrar.stop()
     // Every controller was aborted, so every signal is fired.
     for (const { signal } of live.values()) expect(signal?.aborted).toBe(true)
+  })
+})
+
+describe('Kora rail: agentic modal checkout and confirmation-gated release', () => {
+  const KORA_CONFIG = { payment_rail: 'kora', kora: { enabled: true, currency: 'NGN' } }
+  const KORA_CHECKOUT = {
+    mode: 'modal',
+    rail: 'kora',
+    job_id: 'job-1',
+    reference: 'gigr-job-123',
+    amount: 15000,
+    currency: 'NGN',
+    public_key: 'pk_test_kora',
+  }
+
+  function koraApi(job: unknown = ASSIGNED_JOB, extra: Record<string, unknown> = {}) {
+    return makeApi({
+      onGet: (url) => {
+        if (url === '/config/public') return KORA_CONFIG
+        if (url in extra) return extra[url]
+        return job
+      },
+      onPost: (url) => {
+        if (url.endsWith('/kora/checkout')) return KORA_CHECKOUT
+        if (url.endsWith('/release')) return { ...ASSIGNED_JOB, status: 'completed', kora_payout_status: 'processing' }
+        return {}
+      },
+    })
+  }
+
+  it('fund_escrow prepares a Kora modal checkout and invokes openKoraCheckout without silent charging', async () => {
+    const modals: unknown[] = []
+    const { api, calls } = koraApi()
+    const tools = createGigrWebMCPTools({
+      api,
+      currentUser: loggedInState(USER).currentUser,
+      openKoraCheckout: (co) => modals.push(co),
+    })
+    const res = await run(tools, 'fund_escrow', { job_id: 'job-1' })
+    expect(res.ok).toBe(true)
+    expect(res.rail).toBe('kora')
+    expect(res.mode).toBe('modal')
+    expect(res.requires_human_approval).toBe(true)
+    expect(res.amount).toBe(15000)
+    expect(modals).toHaveLength(1)
+    expect(calls.post.map((c) => c.url)).toEqual(['/jobs/job-1/kora/checkout'])
+  })
+
+  it('release_escrow requires confirmation first on Kora before releasing', async () => {
+    const { api, calls } = koraApi(jobWith({ status: 'funded' }), {
+      '/users/u-provider': { id: 'u-provider', display_name: 'Kosi Plumber', kora_payout_verified: true },
+    })
+    const tools = createGigrWebMCPTools({ api, currentUser: loggedInState(USER).currentUser })
+
+    const unconfirmed = await run(tools, 'release_escrow', { job_id: 'job-1' })
+    expect(unconfirmed.ok).toBe(true)
+    expect(unconfirmed.requires_confirmation).toBe(true)
+    expect(unconfirmed.payment_moved).toBe(false)
+    expect(unconfirmed.recipient).toBe('Kosi Plumber')
+    expect(calls.post).toHaveLength(0)
+
+    const confirmed = await run(tools, 'release_escrow', { job_id: 'job-1', confirm: true })
+    expect(confirmed.ok).toBe(true)
+    expect(confirmed.payment_moved).toBe(true)
+    expect(calls.post.map((c) => c.url)).toEqual(['/jobs/job-1/release'])
+  })
+
+  it('providers_missing_payout_verification flags unverified providers', async () => {
+    const { api } = koraApi(ASSIGNED_JOB, {
+      '/jobs/': [ASSIGNED_JOB],
+      '/users/u-provider': { id: 'u-provider', display_name: 'Kosi Plumber', kora_payout_verified: false },
+    })
+    const tools = createGigrWebMCPTools({ api, currentUser: loggedInState(USER).currentUser })
+    const res = await run(tools, 'providers_missing_payout_verification')
+    expect(res.ok).toBe(true)
+    expect(res.count).toBe(1)
+    expect(res.providers[0].provider_name).toBe('Kosi Plumber')
   })
 })

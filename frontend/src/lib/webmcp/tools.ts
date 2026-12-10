@@ -42,6 +42,8 @@ export interface ToolDeps {
    * tool always returns the URL too.
    */
   openUrl?: (url: string) => void
+  /** Optional: launch the in-page Kora client modal keeping the job context. */
+  openKoraCheckout?: (checkout: Record<string, unknown>) => void
   /** Optional: navigate to an app route (react-router-dom). */
   navigate?: (targetRoute: string) => void
 }
@@ -70,8 +72,10 @@ export const AUTHED_TOOL_NAMES: readonly string[] = [
   'get_job_status',
   'list_my_jobs',
   'fund_escrow',
+  'quote_job_payment',
   'get_payment_status',
   'release_escrow',
+  'providers_missing_payout_verification',
   'accept_job',
   'send_message',
   'get_notifications',
@@ -640,7 +644,44 @@ export function createGigrWebMCPTools(deps: ToolDeps): WebMCPTool[] {
             return fail('Payments are not configured on this deployment. No payment rail is active, so escrow cannot be funded.')
           }
           if (activeRail === 'kora') {
-            return fail('Kora checkout is not enabled on this tool yet.')
+            if (milestoneId) {
+              const checkout: any = await api.post(`/jobs/${input.job_id}/milestones/${milestoneId}/kora/checkout`)
+              deps.openKoraCheckout?.(checkout)
+              return {
+                ...ok({
+                  rail: 'kora',
+                  mode: 'modal',
+                  job: summarizeJob(job),
+                  milestone_id: milestoneId,
+                  requires_human_approval: true,
+                  amount: checkout.amount,
+                  currency: checkout.currency,
+                  reference: checkout.reference,
+                }),
+                note:
+                  `Kora modal checkout prepared for milestone (${checkout.currency} ${checkout.amount}). ` +
+                  'Nothing has been charged yet — confirm in the Kora payment modal to fund this stage.',
+              }
+            }
+            if (job.status === 'funded') {
+              return ok({ job: summarizeJob(job), note: 'Job payment is already funded.' })
+            }
+            const checkout: any = await api.post(`/jobs/${input.job_id}/kora/checkout`)
+            deps.openKoraCheckout?.(checkout)
+            return {
+              ...ok({
+                rail: 'kora',
+                mode: 'modal',
+                job: summarizeJob(job),
+                requires_human_approval: true,
+                amount: checkout.amount,
+                currency: checkout.currency,
+                reference: checkout.reference,
+              }),
+              note:
+                `Kora modal checkout prepared for ${checkout.currency} ${checkout.amount}. ` +
+                'Nothing has been charged yet — confirm inside the Kora payment modal to fund this job.',
+            }
           }
           if (activeRail === 'paypal') {
             if (milestoneId) {
@@ -714,14 +755,16 @@ export function createGigrWebMCPTools(deps: ToolDeps): WebMCPTool[] {
           }
           const p: any = await api.get(`/jobs/${input.job_id}/payment`)
           const guide: Record<string, string> = {
-            unfunded: 'Nothing is in escrow. If the job is assigned, call fund_escrow.',
-            awaiting_approval: 'A PayPal checkout exists but the client has not approved it yet. Ask them to open the approval link.',
-            escrowed: 'Funds are held safely in escrow. The client can release them when the work is done.',
-            released: 'The escrow was paid out to the provider.',
-            refunded: 'The escrow was refunded to the client.',
+            unfunded: 'Nothing is in escrow yet. If the job is assigned, call fund_escrow.',
+            awaiting_approval: 'Checkout has been prepared and is waiting for the client to complete payment.',
+            underpaid: 'The last payment was underpaid. Job stays assigned until full amount is paid.',
+            escrowed: 'Funds are held safely. The client can release payout when work is done.',
+            released: 'The payout was sent to the provider.',
+            refunded: 'The balance was refunded to the client.',
           }
           const staged: any[] = Array.isArray(p.milestones) ? p.milestones : []
           return ok({
+            rail: p.rail ?? null,
             state: p.state,
             ...(staged.length
               ? { milestones: staged, staged_payment: true }
@@ -729,10 +772,16 @@ export function createGigrWebMCPTools(deps: ToolDeps): WebMCPTool[] {
             amount: p.amount,
             currency: p.currency,
             payout_status: p.payout_status,
+            kora: p.kora_reference ? {
+              reference: p.kora_reference,
+              charge_ref: p.kora_charge_ref,
+              payout_reference: p.kora_payout_reference,
+              payment_status: p.kora_payment_status,
+            } : undefined,
             paypal: { order_id: p.order_id, capture_id: p.capture_id, payout_batch_id: p.payout_batch_id },
             ledger: p.events,
             next_actions: staged.length
-              ? 'This job is paid in stages. Each milestone has its own status (pending → funded → released). Fund the next pending one with fund_escrow + milestone_id; the client releases each stage when it is done.'
+              ? 'This job is paid in stages. Each milestone has its own status (pending -> funded -> released). Fund the next pending one with fund_escrow + milestone_id; release each stage when done.'
               : guide[p.state] ?? '',
           })
         } catch (err) {
@@ -744,10 +793,15 @@ export function createGigrWebMCPTools(deps: ToolDeps): WebMCPTool[] {
     {
       name: 'release_escrow',
       description:
-        'Release a funded job\'s escrow so the provider gets paid (client side). The job must be funded or have work submitted (status funded/in_progress); if it is already completed the payment was already released. Only the job\'s client can call this. This is the final step of the trust loop — funds leave the escrow and are paid to the provider (a PayPal payout on the PayPal rail). Irreversible: only call when the user has explicitly said the work is done and to pay.',
+        'Release a funded job\'s held payment so the provider gets paid (client side). ' +
+        'On the Kora rail this is confirmation-gated: call first to get recipient, amount, ' +
+        'and job details, and pass confirm=true only after explicit confirmation.',
       inputSchema: {
         type: 'object',
-        properties: { job_id: { type: 'string', description: 'Job UUID to release. The user must be the client.' } },
+        properties: {
+          job_id: { type: 'string', description: 'Job UUID to release. The user must be the client.' },
+          confirm: { type: 'boolean', description: 'Set true once user confirms amount, recipient, and job.' },
+        },
         required: ['job_id'],
       },
       execute: async (input: any) => {
@@ -755,7 +809,8 @@ export function createGigrWebMCPTools(deps: ToolDeps): WebMCPTool[] {
         if (!gate.ok) return gate
         if (!input?.job_id) return fail('job_id is required.')
         try {
-          if ((await getRail()) === 'none') {
+          const activeRail = await getRail()
+          if (activeRail === 'none') {
             return fail('Payments are not configured on this deployment, so there is no escrow payment to release. Mark the job completed instead.')
           }
           const job: any = await api.get(`/jobs/${input.job_id}`)
@@ -765,12 +820,100 @@ export function createGigrWebMCPTools(deps: ToolDeps): WebMCPTool[] {
           if (job.status !== 'funded' && job.status !== 'in_progress') {
             return fail(`Job "${job.title}" is "${job.status}". Release only makes sense once the escrow is funded (assigned work is underway or submitted).`)
           }
+          if ((activeRail === 'kora' || input.confirm === false) && input.confirm !== true) {
+            const provider = job.provider_id ? await api.get<any>(`/users/${job.provider_id}`).catch(() => null) : null
+            const recipient = provider?.display_name || job.provider_id || 'the provider'
+            const amt = job.kora_amount ?? job.price ?? 0
+            return {
+              ...ok({
+                requires_confirmation: true,
+                payment_moved: false,
+                job: summarizeJob(job),
+                recipient,
+                amount: Number(amt),
+                currency: activeRail === 'kora' ? 'NGN' : 'USD',
+              }),
+              note: `Confirm release of ${activeRail === 'kora' ? 'NGN' : 'USD'} ${amt} to ${recipient} for "${job.title}". Call release_escrow again with confirm: true after confirmation.`,
+            }
+          }
           const released = await api.post(`/jobs/${input.job_id}/release`)
           return {
-            ...ok({ job: summarizeJob(released as any) }),
+            ...ok({ job: summarizeJob(released as any), payment_moved: true }),
             note: 'Escrow released — the provider has been paid. Job marked completed.',
-            payout_status: (released as any).paypal_payout_status ?? null,
+            payout_status: (released as any).kora_payout_status ?? (released as any).paypal_payout_status ?? null,
           }
+        } catch (err) {
+          return fail(detailOf(err))
+        }
+      },
+    },
+
+    {
+      name: 'quote_job_payment',
+      description: 'Get the authoritative payment cost and currency for a job before funding.',
+      inputSchema: {
+        type: 'object',
+        properties: { job_id: { type: 'string', description: 'Job UUID to quote.' } },
+        required: ['job_id'],
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (input: any) => {
+        const gate = requireUser(me())
+        if (!gate.ok) return gate
+        if (!input?.job_id) return fail('job_id is required.')
+        try {
+          const activeRail = await getRail()
+          if (activeRail === 'none') {
+            return fail('Payments are not configured on this deployment.')
+          }
+          const job: any = await api.get(`/jobs/${input.job_id}`)
+          const cfg: any = await api.get('/config/public')
+          const feePct = Number(cfg?.paypal?.fee_percent ?? 0)
+          const amount = Number(job.price ?? 0)
+          return ok({
+            rail: activeRail,
+            job_id: job.id,
+            job_title: job.title,
+            amount,
+            fee_percent: feePct,
+            currency: activeRail === 'paypal' ? 'USD' : 'NGN',
+          })
+        } catch (err) {
+          return fail(detailOf(err))
+        }
+      },
+    },
+
+    {
+      name: 'providers_missing_payout_verification',
+      description: 'Find providers on your active jobs whose payout / bank details are not verified yet.',
+      inputSchema: { type: 'object', properties: {}, required: [] },
+      annotations: { readOnlyHint: true },
+      execute: async () => {
+        const gate = requireUser(me())
+        if (!gate.ok) return gate
+        try {
+          const activeRail = await getRail()
+          if (activeRail === 'none') return ok({ rail: 'none', count: 0, providers: [] })
+          const jobs: any[] = await api.get('/jobs/', { my: 'client' })
+          const seen = new Set<string>()
+          const missing: any[] = []
+          for (const job of Array.isArray(jobs) ? jobs : []) {
+            if (!job.provider_id || seen.has(job.provider_id)) continue
+            if (!['assigned', 'funded', 'in_progress'].includes(job.status)) continue
+            seen.add(job.provider_id)
+            const provider: any = await api.get(`/users/${job.provider_id}`).catch(() => null)
+            const verified = Boolean(provider?.kora_payout_verified)
+            if (!verified) {
+              missing.push({
+                provider_id: job.provider_id,
+                provider_name: provider?.display_name ?? 'Provider',
+                job_id: job.id,
+                job_title: job.title,
+              })
+            }
+          }
+          return ok({ rail: activeRail, count: missing.length, providers: missing })
         } catch (err) {
           return fail(detailOf(err))
         }

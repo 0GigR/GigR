@@ -393,11 +393,20 @@ async def _tool_get_wallet(db: AsyncSession, user: User, args: Dict[str, Any]) -
             "note": "Payments are not configured on this deployment. You can still post jobs, apply, and complete work.",
         }
     if rail == "kora":
+        from . import kora_escrow
         return {
             "ok": True,
             "rail": "kora",
             "currency": "NGN",
-            "note": "Payments run on the Kora NGN rail.",
+            "payout_verified": kora_escrow.is_beneficiary_verified(user),
+            "payout_type": user.kora_payout_type,
+            "bank_name": user.kora_bank_name,
+            "account_name": user.kora_account_name,
+            "note": (
+                f"Kora payout account verified ({user.kora_account_name})."
+                if kora_escrow.is_beneficiary_verified(user)
+                else "No verified Kora bank or mobile money payout account yet. Verify one in Profile before receiving payouts."
+            ),
         }
     if rail == "paypal":
         return {
@@ -460,26 +469,18 @@ async def _owned_job(db: AsyncSession, user: User, args: Dict[str, Any], *, as_c
 
 
 async def _tool_prepare_escrow_payment(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
-    """Create the PayPal checkout for a job's escrow and hand back the approval link.
-
-    This is agentic commerce with a human in the loop: the agent does all the
-    legwork (finds the order, converts the price, creates the PayPal order) but
-    the money only moves when the *user* opens the link and approves it in PayPal.
-    """
+    """Prepare Kora modal checkout or PayPal approval checkout; never charges silently."""
     from fastapi import HTTPException
 
-    from ..core.config import settings
     from ..crud.user import get_user_by_id
-    from . import paypal_escrow
-
+    from . import paypal_escrow, kora_escrow
     from ..core.rail import current_rail
+
     rail = current_rail()
     if rail == "none":
         return _error("Payments are not configured on this deployment, so escrow cannot be funded.")
-    if rail == "kora":
-        return _error("Kora checkout is not configured on this tool yet.")
-    if rail != "paypal":
-        return _error("PayPal payments are not the active rail on this deployment")
+    if rail not in ("kora", "paypal"):
+        return _error("Kora or PayPal payments are not active on this deployment.")
 
     job, err = await _owned_job(db, user, args, as_client=True)
     if err:
@@ -488,13 +489,44 @@ async def _tool_prepare_escrow_payment(db: AsyncSession, user: User, args: Dict[
         return _error("this job has no hired provider yet — hire someone first")
     if args.get("milestone_id"):
         return await _prepare_milestone_payment(db, user, job, str(args["milestone_id"]))
-    if job.status == "funded" or job.paypal_capture_id:
+    if job.status == "funded" or job.kora_charge_ref or job.paypal_capture_id:
         return {"ok": True, "already_funded": True, "job_title": job.title,
                 "note": "Escrow is already funded."}
     if job.status != "assigned":
         return _error(f"job is '{job.status}'; escrow can only be funded once a provider is hired (assigned)")
 
     provider = await get_user_by_id(db, job.provider_id)
+    if not provider:
+        return _error("assigned provider was not found")
+
+    if rail == "kora":
+        try:
+            checkout = await kora_escrow.start_checkout(db, job, user, provider)
+            await db.commit()
+        except HTTPException as exc:
+            await db.rollback()
+            return _error(str(exc.detail))
+        recipient = provider.display_name or "the provider"
+        return {
+            "ok": True,
+            "rail": "kora",
+            "mode": "modal",
+            "job_id": str(job.id),
+            "job_title": job.title,
+            "recipient": recipient,
+            "provider_payout_verified": checkout.get("provider_payout_verified", False),
+            "amount": checkout["amount"],
+            "currency": checkout["currency"],
+            "reference": checkout["reference"],
+            "public_key": checkout.get("public_key"),
+            "requires_human_approval": True,
+            "note": (
+                f"Prepared Kora modal checkout for {checkout['currency']} {checkout['amount']:,.2f} "
+                f"to {recipient} for \"{job.title}\". Nothing has been charged yet — confirm inside "
+                "the Kora payment modal to complete funding."
+            ),
+        }
+
     from ..core.rail import current_frontend_url
     base = current_frontend_url()
     try:
@@ -511,6 +543,7 @@ async def _tool_prepare_escrow_payment(db: AsyncSession, user: User, args: Dict[
 
     return {
         "ok": True,
+        "rail": "paypal",
         "job_id": str(job.id),
         "job_title": job.title,
         "amount": checkout["amount"],
@@ -529,10 +562,10 @@ async def _prepare_milestone_payment(db: AsyncSession, user: User, job: Any, mil
     from fastapi import HTTPException
     from sqlalchemy import select
 
-    from ..core.config import settings
+    from ..core.rail import current_rail, current_frontend_url
     from ..crud.user import get_user_by_id
     from ..models.milestone import JobMilestone
-    from . import paypal_escrow
+    from . import paypal_escrow, kora_escrow
 
     try:
         ms_id = _uuid.UUID(milestone_id)
@@ -547,7 +580,35 @@ async def _prepare_milestone_payment(db: AsyncSession, user: User, job: Any, mil
         return {"ok": True, "already_funded": True, "job_title": job.title,
                 "note": f'Milestone "{milestone.title}" is already funded.'}
     provider = await get_user_by_id(db, job.provider_id)
-    from ..core.rail import current_frontend_url
+    if not provider:
+        return _error("assigned provider was not found")
+
+    if current_rail() == "kora":
+        try:
+            checkout = await kora_escrow.start_milestone_checkout(db, job, milestone, user, provider)
+            await db.commit()
+        except HTTPException as exc:
+            await db.rollback()
+            return _error(str(exc.detail))
+        return {
+            "ok": True,
+            "rail": "kora",
+            "mode": "modal",
+            "job_id": str(job.id),
+            "job_title": job.title,
+            "milestone": milestone.title,
+            "recipient": provider.display_name or "the provider",
+            "amount": checkout["amount"],
+            "currency": checkout["currency"],
+            "reference": checkout["reference"],
+            "public_key": checkout.get("public_key"),
+            "requires_human_approval": True,
+            "note": (
+                f"Prepared Kora checkout for milestone \"{milestone.title}\" ({checkout['currency']} "
+                f"{checkout['amount']:,.2f}). Nothing has been charged until confirmed in the modal."
+            ),
+        }
+
     base = current_frontend_url()
     try:
         checkout = await paypal_escrow.start_milestone_checkout(
@@ -562,6 +623,7 @@ async def _prepare_milestone_payment(db: AsyncSession, user: User, job: Any, mil
         return _error(str(exc.detail))
     return {
         "ok": True,
+        "rail": "paypal",
         "job_id": str(job.id),
         "job_title": job.title,
         "milestone": milestone.title,
@@ -576,7 +638,8 @@ async def _prepare_milestone_payment(db: AsyncSession, user: User, job: Any, mil
 
 async def _tool_payment_status(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
     from ..core.rail import current_rail
-    from . import paypal_escrow
+    from ..crud.user import get_user_by_id
+    from . import paypal_escrow, kora_escrow
 
     if current_rail() == "none":
         return _error("Payments are not configured on this deployment, so there is no payment status to check.")
@@ -584,8 +647,198 @@ async def _tool_payment_status(db: AsyncSession, user: User, args: Dict[str, Any
     job, err = await _owned_job(db, user, args, as_client=False)
     if err:
         return err
+    provider = await get_user_by_id(db, job.provider_id) if job.provider_id else None
+    if kora_escrow.uses_kora(job):
+        summary = kora_escrow.payment_summary(job)
+        provider_paid = summary.get("state") == "released"
+        return {
+            "ok": True,
+            "job_title": job.title,
+            "job_status": job.status,
+            "provider_name": provider.display_name if provider else None,
+            "provider_paid": provider_paid,
+            "provider_payout_verified": kora_escrow.is_beneficiary_verified(provider),
+            **summary,
+        }
     summary = paypal_escrow.payment_summary(job)
-    return {"ok": True, "job_title": job.title, "job_status": job.status, **summary}
+    return {
+        "ok": True,
+        "job_title": job.title,
+        "job_status": job.status,
+        "provider_name": provider.display_name if provider else None,
+        "provider_paid": summary.get("state") == "released",
+        **summary,
+    }
+
+
+async def _tool_quote_job_payment(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Answer 'what is this job going to cost me' using authoritative DB prices."""
+    from decimal import Decimal
+    from ..core.rail import current_rail
+    from ..crud.user import get_user_by_id
+    from . import kora_escrow, paypal_escrow
+
+    rail = current_rail()
+    if rail == "none":
+        return _error("Payments are not configured on this deployment.")
+    job, err = await _owned_job(db, user, args, as_client=False)
+    if err:
+        return err
+    provider = await get_user_by_id(db, job.provider_id) if job.provider_id else None
+    if rail == "paypal":
+        amt = await paypal_escrow.quote_amount(job)
+        fee = paypal_escrow.platform_fee(amt)
+        return {
+            "ok": True,
+            "rail": "paypal",
+            "job_id": str(job.id),
+            "job_title": job.title,
+            "amount": float(amt),
+            "platform_fee": float(fee),
+            "total_cost": float(amt),
+            "currency": "USD",
+            "amount_ngn": float(job.price or 0),
+            "provider_name": provider.display_name if provider else None,
+            "provider_payout_verified": bool(provider and provider.paypal_email),
+        }
+    amt = kora_escrow._q(job.price or Decimal("0"))
+    fee = kora_escrow.platform_fee(amt)
+    return {
+        "ok": True,
+        "rail": rail,
+        "job_id": str(job.id),
+        "job_title": job.title,
+        "amount": float(amt),
+        "platform_fee": float(fee),
+        "total_cost": float(amt),
+        "currency": "NGN",
+        "provider_name": provider.display_name if provider else None,
+        "provider_payout_verified": kora_escrow.is_beneficiary_verified(provider) if rail == "kora" else True,
+    }
+
+
+async def _tool_release_escrow_payment(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Confirmation-gated payout release tool ('pay Kosi for the plumbing job')."""
+    from fastapi import HTTPException
+    from ..core.rail import current_rail
+    from ..crud.user import get_user_by_id
+    from . import kora_escrow, paypal_escrow
+
+    rail = current_rail()
+    if rail == "none":
+        return _error("Payments are not configured on this deployment, so escrow payouts cannot run.")
+
+    job, err = await _owned_job(db, user, args, as_client=True)
+    if err:
+        return err
+    if job.status == "completed":
+        return {"ok": True, "already_released": True, "job_title": job.title, "note": "This job is already completed and paid out."}
+    if job.status not in ("funded", "in_progress"):
+        return _error(f"job is '{job.status}'; escrow can only be released once funded and work is assigned/in progress")
+
+    provider = await get_user_by_id(db, job.provider_id) if job.provider_id else None
+    if not provider:
+        return _error("no assigned provider found for this job")
+
+    is_kora_job = kora_escrow.uses_kora(job)
+    cur = (job.kora_currency or "NGN") if is_kora_job else "USD"
+    amt = float(job.kora_amount or job.price or 0) if is_kora_job else float(job.paypal_amount or job.price or 0)
+    recipient = provider.display_name or "the provider"
+    verified = kora_escrow.is_beneficiary_verified(provider) if is_kora_job else bool(provider.paypal_email)
+
+    if args.get("confirm") is not True:
+        return {
+            "ok": True,
+            "requires_confirmation": True,
+            "payment_moved": False,
+            "job_id": str(job.id),
+            "job_title": job.title,
+            "recipient": recipient,
+            "recipient_verified": verified,
+            "amount": amt,
+            "currency": cur,
+            "note": (
+                f"Confirmation required before releasing {cur} {amt:,.2f} to {recipient} for \"{job.title}\". "
+                "Ask the user to confirm before calling again with confirm=true."
+            ),
+        }
+
+    try:
+        if is_kora_job:
+            summary = await kora_escrow.release_to_provider(db, job, reason="agent_confirmed_release")
+        elif paypal_escrow.uses_paypal(job):
+            summary = await paypal_escrow.release_to_provider(db, job, reason="agent_confirmed_release")
+        else:
+            return _error("On-chain Solana escrow release must be executed by the client wallet endpoint.")
+        await db.commit()
+    except HTTPException as exc:
+        await db.rollback()
+        return _error(str(exc.detail))
+
+    return {
+        "ok": True,
+        "payment_moved": True,
+        "job_id": str(job.id),
+        "job_title": job.title,
+        "recipient": recipient,
+        "amount": amt,
+        "currency": cur,
+        **summary,
+        "note": f"Released {cur} {amt:,.2f} to {recipient} for \"{job.title}\".",
+    }
+
+
+async def _tool_providers_missing_payout_verification(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
+    """List providers involved in user's active jobs who lack verified payout details."""
+    from ..core.rail import current_rail
+    from ..crud.user import get_user_by_id
+    from . import kora_escrow
+
+    rail = current_rail()
+    if rail == "none":
+        return {"ok": True, "rail": "none", "providers": [], "note": "Payments are disabled on this build."}
+
+    res = await db.execute(
+        select(Job).where(
+            Job.client_id == user.id,
+            Job.provider_id.isnot(None),
+            Job.status.in_(("assigned", "funded", "in_progress")),
+        )
+    )
+    jobs = res.scalars().all()
+    missing: List[Dict[str, Any]] = []
+    seen_providers = set()
+    for job in jobs:
+        if not job.provider_id or job.provider_id in seen_providers:
+            continue
+        provider = await get_user_by_id(db, job.provider_id)
+        if not provider:
+            continue
+        verified = (
+            kora_escrow.is_beneficiary_verified(provider)
+            if rail == "kora"
+            else bool(provider.paypal_email)
+        )
+        if not verified:
+            seen_providers.add(provider.id)
+            missing.append({
+                "provider_id": str(provider.id),
+                "provider_name": provider.display_name,
+                "job_id": str(job.id),
+                "job_title": job.title,
+                "payout_verified": False,
+            })
+    return {
+        "ok": True,
+        "rail": rail,
+        "count": len(missing),
+        "providers": missing,
+        "note": (
+            f"{len(missing)} provider(s) have unverified payout details."
+            if missing
+            else "All providers on your active jobs have verified payout details."
+        ),
+    }
 
 
 async def _tool_get_my_location(db: AsyncSession, user: User, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -901,10 +1154,9 @@ _TOOL_TABLE: Dict[str, Dict[str, Any]] = {
         "handler": _tool_get_wallet,
     },
     "prepare_escrow_payment": {
-        "description": "Create the PayPal checkout that funds a job's escrow and return an approval "
-                       "link for the user. Use when the user wants to pay/fund a job they hired "
-                       "someone for. You cannot charge anyone: the user must open the link and "
-                       "approve in PayPal. Never say the payment is done.",
+        "description": "Prepare Kora modal checkout (or PayPal checkout) to fund a job's payment and return "
+                       "the amount, recipient, and reference. Use when the user wants to pay/fund a job. "
+                       "Never charges silently: the user completes confirmation in the modal.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -915,6 +1167,37 @@ _TOOL_TABLE: Dict[str, Dict[str, Any]] = {
             "required": ["job_id"],
         },
         "handler": _tool_prepare_escrow_payment,
+    },
+    "quote_job_payment": {
+        "description": "Get an exact cost breakdown (amount, fee, currency, recipient verification status) "
+                       "for a job ('what is this job going to cost me').",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string", "description": "Job id to quote."},
+            },
+            "required": ["job_id"],
+        },
+        "handler": _tool_quote_job_payment,
+    },
+    "release_escrow_payment": {
+        "description": "Pay the assigned provider from held balance on job completion ('pay Kosi for the "
+                       "plumbing job'). Always confirmation-gated: first call without confirm=true returns "
+                       "the amount, recipient, and job; only pass confirm=true after explicit confirmation.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string", "description": "Job id to pay out."},
+                "confirm": {"type": "boolean", "description": "Must be true after the user confirms recipient, amount, and job."},
+            },
+            "required": ["job_id"],
+        },
+        "handler": _tool_release_escrow_payment,
+    },
+    "providers_missing_payout_verification": {
+        "description": "Check which providers on the user's active jobs have unverified bank or payout details.",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+        "handler": _tool_providers_missing_payout_verification,
     },
     "payment_status": {
         "description": "Where a job's money is right now: unfunded, awaiting_approval, escrowed, "
