@@ -29,7 +29,7 @@ export function getLandingCopy(rail: PaymentRail): LandingCopy {
         {
           title: 'In-page Kora checkout modal',
           detail:
-            'Open Korapay modal checkout directly inside the job card so job context stays intact.',
+            'Open Kora modal checkout directly inside the job card so job context stays intact.',
           backing: 'POST /api/v1/jobs/{job_id}/kora/checkout',
         },
         {

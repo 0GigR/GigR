@@ -52,6 +52,7 @@ describe('getLandingCopy', () => {
     const koraCopy = getLandingCopy('kora')
     expect(koraCopy.subheadline).toContain('Kora')
     expect(koraCopy.paymentHeadline).toBe('No wallet. No gas. No seed phrase.')
+    expect(JSON.stringify(koraCopy).toLowerCase()).not.toContain('korapay')
 
     for (const rail of ['paypal', 'none', 'solana'] as const) {
       const copy = getLandingCopy(rail)

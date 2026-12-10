@@ -56,7 +56,7 @@ function TypewriterText({
   className?: string
 }) {
   const [index, setIndex] = useState(0)
-  const [displayed, setDisplayed] = useState('')
+  const [displayed, setDisplayed] = useState(texts[0] ?? '')
   const [isDeleting, setIsDeleting] = useState(false)
 
   useEffect(() => {
