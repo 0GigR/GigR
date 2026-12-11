@@ -190,8 +190,9 @@ async def _tool_search_services(db: AsyncSession, user: User, args: Dict[str, An
             from ..api.v1.endpoints.ai import RELATED_SERVICE_CATEGORIES
             for cat_key, alt_terms in RELATED_SERVICE_CATEGORIES.items():
                 if cat_key in query_lower or any(t in query_lower for t in alt_terms):
+                    from ..core.text_search import has_specific_tokens, tokenize_query
                     for alt in alt_terms:
-                        if alt.lower() != query_lower:
+                        if alt.lower() != query_lower and has_specific_tokens(tokenize_query(alt)):
                             more_candidates = await search_services_by_text(db, alt, limit=20)
                             candidate_services.extend([s for s in more_candidates if str(s.provider_id) != str(user.id)])
                             if candidate_services:

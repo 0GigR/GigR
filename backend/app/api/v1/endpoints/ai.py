@@ -687,14 +687,22 @@ def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
 RELATED_SERVICE_CATEGORIES: Dict[str, List[str]] = {
     "massage": ["massage", "masseuse", "physiotherapy", "wellness", "body therapy", "spa"],
     "physiotherapy": ["physiotherapy", "massage", "wellness", "therapy"],
-    "plumber": ["plumber", "plumbing", "pipe repair", "water leak", "drain repair"],
+    # Every term needs a word that only this trade uses: "water leak" matched
+    # phone repairers advertising "water damage", so it is "leaking pipe" now.
+    "plumber": ["plumber", "plumbing", "pipe repair", "leaking pipe", "drain repair"],
     "cleaning": ["cleaning", "cleaner", "housekeeping", "fumigation", "deep clean"],
     "fumigation": ["fumigation", "pest control", "insects", "exterminator", "cleaning"],
     "mechanic": ["mechanic", "auto repair", "car repair", "engine maintenance"],
     "electrician": ["electrician", "electrical", "generator repair", "wiring"],
     "carpenter": ["carpenter", "woodwork", "furniture", "upholstery"],
-    "ac repair": ["ac repair", "air conditioning", "cooling", "refrigeration"],
+    "ac repair": ["air conditioning", "air conditioner", "cooling", "refrigeration"],
 }
+
+
+def _is_specific(term: str) -> bool:
+    """True when ``term`` names a trade, not just "repair" or "fix"."""
+    from ....core.text_search import has_specific_tokens, tokenize_query
+    return has_specific_tokens(tokenize_query(term))
 
 
 async def _handle_find_service(task: AgentTask, db: AsyncSession) -> Dict[str, Any]:
@@ -725,7 +733,7 @@ async def _handle_find_service(task: AgentTask, db: AsyncSession) -> Dict[str, A
         for cat_key, cat_terms in RELATED_SERVICE_CATEGORIES.items():
             if cat_key in query_key or any(term in query_key for term in cat_terms):
                 for term in cat_terms:
-                    if term.lower() != query_key and term not in alternate_queries:
+                    if term.lower() != query_key and term not in alternate_queries and _is_specific(term):
                         alternate_queries.append(term)
 
         if alternate_queries:

@@ -8,7 +8,7 @@ from app.core.text_search import (
     tokenize_query,
 )
 
-PHONE = ("Phone repair", "I fix cracked screens and charging ports on any phone.")
+PHONE = ("Phone repair", "I fix cracked screens, charging ports and water damage on any phone.")
 PLUMBER = ("Plumbing services", "Leaking pipes, blocked drains and new taps.")
 ELECTRICIAN = ("Electrical wiring", "House wiring, sockets and fault finding.")
 
@@ -43,3 +43,15 @@ def test_generic_only_query_still_searches():
     tokens = tokenize_query("repair")
     assert not has_specific_tokens(tokens)
     assert relevance_score(tokens, *PHONE) == 1
+
+
+def test_every_plumber_fallback_term_skips_phone_repair():
+    plumber_fallbacks = ["plumber", "plumbing", "pipe repair", "leaking pipe", "drain repair"]
+    for term in plumber_fallbacks:
+        tokens = tokenize_query(term)
+        assert has_specific_tokens(tokens), term
+        assert specific_match_count(tokens, *PHONE) == 0, term
+
+
+def test_bare_ac_repair_is_not_specific():
+    assert not has_specific_tokens(tokenize_query("ac repair"))
