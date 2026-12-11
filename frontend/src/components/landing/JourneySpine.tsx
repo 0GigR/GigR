@@ -35,13 +35,14 @@ export function JourneyRouteCanvas({ children }: { children: React.ReactNode }) 
             <path d="M 1 1 L 8 5 L 1 9 z" fill="#0A0A0A" />
           </marker>
         </defs>
-        {/* Continuous top-left to bottom-right diagonal S-curve threading through all beats */}
+        {/* Continuous top-left to bottom-right diagonal route threading through all beats */}
         <path
           d="M 180 60 C 320 260, 740 340, 760 560 C 780 780, 220 880, 220 1120 C 220 1380, 760 1500, 760 1740 C 760 1980, 240 2120, 240 2360 C 240 2620, 760 2780, 820 3100"
           fill="none"
           stroke="#E5E5E5"
-          strokeWidth="3"
-          strokeDasharray="8 8"
+          strokeWidth="2"
+          vectorEffect="non-scaling-stroke"
+          strokeDasharray="6 6"
         />
         <ScrollInkPath progress={scrollYProgress} reduceMotion={Boolean(reduceMotion)} />
       </svg>
@@ -82,30 +83,16 @@ function ScrollInkPath({
   reduceMotion: boolean
 }) {
   const pathLen = useTransform(progress, [0, 1], [0.06, 1])
-  const dotCy = useTransform(progress, [0, 1], [70, 3090])
-  const dotCx = useTransform(progress, [0, 0.2, 0.4, 0.6, 0.8, 1], [190, 750, 230, 750, 250, 815])
 
   return (
-    <>
-      <motion.path
-        d="M 180 60 C 320 260, 740 340, 760 560 C 780 780, 220 880, 220 1120 C 220 1380, 760 1500, 760 1740 C 760 1980, 240 2120, 240 2360 C 240 2620, 760 2780, 820 3100"
-        fill="none"
-        stroke="#0A0A0A"
-        strokeWidth="2.4"
-        markerEnd="url(#gigr-mono-arrow)"
-        style={reduceMotion ? undefined : { pathLength: pathLen }}
-      />
-      {!reduceMotion && (
-        <motion.circle
-          cx={dotCx}
-          cy={dotCy}
-          r="9"
-          fill="#0A0A0A"
-          stroke="#FFFFFF"
-          strokeWidth="3"
-        />
-      )}
-    </>
+    <motion.path
+      d="M 180 60 C 320 260, 740 340, 760 560 C 780 780, 220 880, 220 1120 C 220 1380, 760 1500, 760 1740 C 760 1980, 240 2120, 240 2360 C 240 2620, 760 2780, 820 3100"
+      fill="none"
+      stroke="#0A0A0A"
+      strokeWidth="2"
+      vectorEffect="non-scaling-stroke"
+      style={reduceMotion ? undefined : { pathLength: pathLen }}
+    />
   )
 }
 
