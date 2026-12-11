@@ -133,3 +133,6 @@ frontend/README copy.md
 # Render blueprint. The application deploys to Koyeb and Vercel, so this file
 # describes infrastructure that is not in use.
 render.yaml
+
+# Working prompts for the Kora pass. Not part of the product.
+.kora/

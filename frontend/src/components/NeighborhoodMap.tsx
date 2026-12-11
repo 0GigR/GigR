@@ -1,7 +1,7 @@
 import { fmtPrice } from '@/store/currencyStore'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import {
-  MapContainer, TileLayer, Marker, Popup, Circle, ZoomControl, useMap, useMapEvents,
+  MapContainer, TileLayer, Marker, Popup, Circle, Polyline, ZoomControl, useMap, useMapEvents,
 } from 'react-leaflet'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -395,7 +395,7 @@ export function NeighborhoodMap({
   onResults,
   kindFilter = 'all',
   showHeat = false,
-  onShowHeatChange,
+  onShowHeatChange: _onShowHeatChange,
   agentPins,
 }: {
   latitude: number
@@ -599,11 +599,26 @@ export function NeighborhoodMap({
         zoomControl={false}
         scrollWheelZoom={false}
         dragging={gesturesOn}
-        touchZoom={gesturesOn}
+        touchZoom
         doubleClickZoom={gesturesOn}
         className="h-full w-full"
       >
         <ZoomControl position="topright" />
+        {selectedPoint != null && (
+          <Polyline
+            positions={[
+              [latitude, longitude],
+              [selectedPoint.lat, selectedPoint.lng],
+            ]}
+            pathOptions={{
+              color: '#5B40FF',
+              weight: 3,
+              opacity: 0.85,
+              dashArray: '6 8',
+              lineCap: 'round',
+            }}
+          />
+        )}
         <TileLayer
           attribution={mapConfig?.attribution ?? OSM_ATTRIBUTION}
           url={mapConfig?.tile_light_url ?? OSM_FALLBACK_TILE}
@@ -701,19 +716,6 @@ export function NeighborhoodMap({
               {placedServiceCount} service{placedServiceCount === 1 ? '' : 's'}
             </span>
             {loading && <span className="text-gray-400">updating…</span>}
-            <button
-              type="button"
-              onClick={() => onShowHeatChange?.(!showHeat)}
-              aria-pressed={showHeat}
-              title="Density view"
-              className={`ml-auto px-2 py-0.5 rounded-lg font-semibold transition-colors ${
-                showHeat
-                  ? 'bg-amber-500 text-white'
-                  : 'text-gray-500 dark:text-muted-foreground hover:bg-gray-100 dark:hover:bg-muted'
-              }`}
-            >
-              Heat
-            </button>
           </div>
           {unplacedCount > 0 && (
             <p className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">

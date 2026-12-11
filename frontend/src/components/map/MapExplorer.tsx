@@ -325,6 +325,9 @@ export function MapExplorer({
                     {reticlePoint.distanceKm != null ? (
                       <span className="text-xs text-gray-500 dark:text-muted-foreground font-mono">
                         {reticlePoint.distanceKm.toFixed(2)} km away
+                          <span className="text-gray-400 dark:text-muted-foreground">
+                            {' '}· ~{Math.max(1, Math.round((reticlePoint.distanceKm / 18) * 60))} min drive
+                          </span>
                       </span>
                     ) : (
                       <span className="text-xs text-amber-700 dark:text-amber-400">
