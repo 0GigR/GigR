@@ -170,6 +170,32 @@ export interface AgentPromptPreset {
 
 export const HERO_PROMPT_PRESETS: AgentPromptPreset[] = [
   {
+    id: 'blackout-electrician',
+    prompt: 'My neighbours have light and mine are off tonight. Find a nearby electrician',
+    toolName: 'find_service',
+    toolArgsPreview: '{ "query": "electrician", "radius_km": 10 }',
+    candidates: [
+      {
+        id: 'a6ee88b5-7e7d-4d82-b9fb-410b96b1e574',
+        name: 'Tunde Adeyemi',
+        serviceTitle: 'Circuit Breaker & Blackout Diagnostics',
+        area: 'Yaba & Akoka',
+        distanceKm: 0.5,
+        priceNgn: 18000,
+        note: 'Verified local electrician · Main board & breaker faults',
+      },
+      {
+        id: '58d46dfd-68e4-45d6-a74c-faedea060815',
+        name: 'Kemi Olatunji',
+        serviceTitle: '24/7 Residential Electrician & Inverter Setup',
+        area: 'Yaba',
+        distanceKm: 0.7,
+        priceNgn: 22000,
+        note: 'Licensed technician · Phase & changeover faults',
+      },
+    ],
+  },
+  {
     id: 'phone-repair',
     prompt: 'Find someone near Lekki to fix a cracked iPhone screen today under ₦50,000',
     toolName: 'search_services',
@@ -221,30 +247,64 @@ export const HERO_PROMPT_PRESETS: AgentPromptPreset[] = [
       },
     ],
   },
-  {
-    id: 'cleaning',
-    prompt: 'Quote cleaning for a 3-bedroom apartment in Ikeja and prepare payment',
-    toolName: 'quote_job_payment',
-    toolArgsPreview: '{ "query": "3-bedroom apartment cleaning", "action": "quote_job_payment" }',
-    candidates: [
-      {
-        id: 'svc-demo-ikeja-1',
-        name: 'Ngozi E.',
-        serviceTitle: 'Deep Clean for 2–3 Bedroom Flats',
-        area: 'Ikeja GRA',
-        distanceKm: 2.3,
-        priceNgn: 30000,
-        note: 'Verified payout account · Supplies included',
-      },
-      {
-        id: 'svc-demo-maryland-2',
-        name: 'Femi O.',
-        serviceTitle: 'Move-in / Move-out Apartment Cleaning',
-        area: 'Maryland',
-        distanceKm: 4.6,
-        priceNgn: 34000,
-        note: 'Two-person team · 4-hour window',
-      },
-    ],
-  },
 ]
+
+export interface LiveAgentExchange {
+  step: string
+  role: 'You' | 'Gigr Agent' | 'Tool Call' | 'Shortlist'
+  text: string
+  meta?: string
+}
+
+/**
+ * Verbatim trimmed excerpt from a live `POST /api/v1/ai/command` run against local Gigidy AI
+ * around Yaba, Lagos (task status: completed). No mocked payment steps included.
+ */
+export const LIVE_AGENT_TRANSCRIPT: {
+  endpoint: string
+  commandText: string
+  exchanges: LiveAgentExchange[]
+  shortlist: { title: string; provider: string; price: string; note: string }[]
+} = {
+  endpoint: 'POST /api/v1/ai/command',
+  commandText:
+    'My neighbours have light and mine are off tonight. Find a nearby electrician who can come inspect the fault.',
+  exchanges: [
+    {
+      step: '01',
+      role: 'You',
+      text: 'My neighbours have light and mine are off tonight. Find a nearby electrician who can come inspect the fault.',
+    },
+    {
+      step: '02',
+      role: 'Tool Call',
+      text: 'find_service({ "query": "electrician", "radius_km": 10.0 })',
+      meta: 'Searching nearby services within 10 km, including electrical & generator specialties',
+    },
+    {
+      step: '03',
+      role: 'Gigr Agent',
+      text: 'Got you! Looking for a nearby electrician to check your lights right away.',
+    },
+    {
+      step: '04',
+      role: 'Shortlist',
+      text: 'Found 2 matching service(s). Which would you like me to request?',
+      meta: 'Awaits your explicit selection before messaging or requesting anyone',
+    },
+  ],
+  shortlist: [
+    {
+      title: 'Circuit Breaker & Blackout Diagnostics',
+      provider: 'Tunde Adeyemi',
+      price: '₦18,000',
+      note: 'Emergency fault tracing, breaker trips, and main distribution board repairs across Yaba and Akoka.',
+    },
+    {
+      title: '24/7 Residential Electrician & Inverter Setup',
+      provider: 'Kemi Olatunji',
+      price: '₦22,000',
+      note: 'Licensed technician for sudden power loss, phase faults, and changeover switches.',
+    },
+  ],
+}
