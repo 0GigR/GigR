@@ -1,14 +1,25 @@
 import React from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { KoraBrandMark } from '@/components/KoraBrandMark'
 import { AgentHeroDemo } from '@/components/landing/AgentHeroDemo'
+import LandingPage from '@/pages/LandingPage'
 import { LIVE_AGENT_TRANSCRIPT, getLandingCopy } from '@/lib/landingContent'
 
 const mockUseRail = vi.fn()
 
 vi.mock('@/lib/config', () => ({
   useRail: () => mockUseRail(),
+}))
+
+vi.mock('@/store/authStore', () => ({
+  useAuthStore: () => ({
+    user: null,
+    login: vi.fn(),
+    register: vi.fn(),
+    googleAuth: vi.fn(),
+  }),
 }))
 
 describe('KoraBrandMark', () => {
@@ -85,5 +96,49 @@ describe('AgentHeroDemo and live transcript', () => {
     expect(LIVE_AGENT_TRANSCRIPT.exchanges.length).toBeGreaterThanOrEqual(3)
     expect(LIVE_AGENT_TRANSCRIPT.exchanges.length).toBeLessThanOrEqual(4)
     expect(LIVE_AGENT_TRANSCRIPT.shortlist).toHaveLength(2)
+  })
+})
+
+describe('LandingPage story assembly and rail toggle', () => {
+  beforeEach(() => {
+    mockUseRail.mockReset()
+  })
+
+  it('renders all six scenes, real map captures, and Kora branding when rail=kora', () => {
+    mockUseRail.mockReturnValue({
+      rail: 'kora',
+      isKora: true,
+      isPayPal: false,
+      isSolana: false,
+      isNone: false,
+    })
+
+    const html = renderToStaticMarkup(
+      React.createElement(MemoryRouter, null, React.createElement(LandingPage)),
+    )
+    expect(html).toContain('SCENE 01')
+    expect(html).toContain('SCENE 06')
+    expect(html).toContain('/landing/map-desktop-1440.png')
+    expect(html).toContain('/landing/map-mobile-390.png')
+    expect(html).toContain('/brands/kora.svg')
+    expect(html).not.toContain('Interactive Agent Walkthrough')
+    expect(html).not.toContain('bg-gray-950')
+  })
+
+  it('removes every Kora mark and mention when VITE_PAYMENT_RAIL=paypal or none', () => {
+    for (const rail of ['paypal', 'none'] as const) {
+      mockUseRail.mockReturnValue({
+        rail,
+        isKora: false,
+        isPayPal: rail === 'paypal',
+        isSolana: false,
+        isNone: rail === 'none',
+      })
+      const html = renderToStaticMarkup(
+        React.createElement(MemoryRouter, null, React.createElement(LandingPage)),
+      )
+      expect(html.toLowerCase()).not.toContain('kora')
+      expect(html).not.toContain('/brands/kora')
+    }
   })
 })
