@@ -1,4 +1,4 @@
-"""Shared free-text search helpers.
+"""Shared free-text search helpers (used by the services search and the Gigr agent).
 
 Naive full-phrase ILIKE matching fails on real queries: searching
 "samsung repair guy" would never match a service titled "Samsung phone
