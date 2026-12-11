@@ -1,17 +1,14 @@
 import type { PaymentRail } from '@/lib/rail'
 
 /**
- * Shared paper-cutout palette matching `.kora/GIGR-PASS5-LANDING-STORY.md` and the Kora mark.
- * Strictly flat shapes on warm paper with ink outlines; zero gradients on drawn objects.
+ * Monochrome ink-on-paper palette for the story illustrations and landing page.
  */
-export const CUTOUT_PALETTE = {
-  ink: '#060D17',
-  paper: '#FAF7F2',
-  indigo: '#5B40FF',
-  indigoDeep: '#2575FF',
-  emerald: '#34D399',
-  amber: '#FBBF24',
-  slate: '#64748B',
+export const MONO_PALETTE = {
+  ink: '#0A0A0A',
+  paper: '#FFFFFF',
+  muted: '#6B6B6B',
+  hairline: '#E5E5E5',
+  wash: '#F5F5F5',
 } as const
 
 export type StorySceneKey =
@@ -28,58 +25,75 @@ export interface StorySceneMeta {
   number: string
   title: string
   caption: string
+  story: string
 }
 
 export function getStorySceneMeta(rail: PaymentRail): StorySceneMeta[] {
   const scene6Caption =
     rail === 'kora'
-      ? 'Lights on. Kora holds the payment and releases it once approved.'
+      ? 'Lights back on. Kora holds the pay until work finishes.'
       : rail === 'paypal'
-      ? 'Lights on. Payment is held safely and released once you approve.'
-      : 'Lights on. Your technician leaves paid and vouched for the job.'
+      ? 'Lights back on. The pay waits until work finishes.'
+      : 'Lights back on. Work finishes with a clear receipt.'
+
+  const scene6Story =
+    rail === 'kora'
+      ? 'When the electrician fixes the fault and you say done, Kora moves the money straight to their account and saves a receipt for both of you.'
+      : 'When the electrician fixes the fault and you say done, the job closes cleanly and leaves a receipt for both of you.'
 
   return [
     {
       id: 'scene-1-blackout',
       key: 'blackout',
       number: '01',
-      title: 'The blackout',
-      caption: "Every neighbour's windows are warm, and yours are out.",
+      title: 'Lights go out',
+      caption: 'Your neighbours have light, and yours are out.',
+      story:
+        'You get home in the evening. Every window on your street is lit except yours. Something broke, and you do not know any electrician nearby.',
     },
     {
       id: 'scene-2-group-chat',
       key: 'group-chat',
       number: '02',
-      title: 'The group chat',
-      caption: 'Just a borrowed number scribbled down with no record or proof.',
+      title: 'Asking around',
+      caption: 'A borrowed number on paper has no proof behind it.',
+      story:
+        'People drop half-answers in group chats. You end up with a phone number on paper, no photos of past jobs, and good workers two streets away stay unseen.',
     },
     {
       id: 'scene-3-speak',
       key: 'speak',
       number: '03',
-      title: 'Speak to it',
-      caption: 'Speak one sentence aloud and the agent turns toward your street.',
+      title: 'Say what happened',
+      caption: 'Speak once, and Gigr turns to look down your street.',
+      story:
+        'Instead of guessing, open Gigr and speak or type in plain words what broke. It hears what you need and checks your street.',
     },
     {
       id: 'scene-4-looks-around',
       key: 'looks-around',
       number: '04',
-      title: 'It looks around you',
-      caption: 'It searched inside your neighbourhood ring, not the whole internet.',
+      title: 'Checking your street',
+      caption: 'It searches your own area, not the whole internet.',
+      story:
+        'Gigr looks inside your neighbourhood circle and picks out the closest electricians with real work history near you.',
     },
     {
       id: 'scene-5-asks-permission',
       key: 'asks-permission',
       number: '05',
-      title: 'It asks permission',
-      caption: 'Nothing moves until your hand approves the card.',
+      title: 'Asking you first',
+      caption: 'Nothing moves until your hand taps yes on the card.',
+      story:
+        'Gigr never calls anyone or spends a naira behind your back. It holds the choice card up to you and waits for your yes.',
     },
     {
       id: 'scene-6-lights-on',
       key: 'lights-on',
       number: '06',
-      title: 'Lights on, money moved',
+      title: 'Lights back on',
       caption: scene6Caption,
+      story: scene6Story,
     },
   ]
 }
