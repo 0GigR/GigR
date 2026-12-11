@@ -1,0 +1,28 @@
+{
+  "email": "demo@gigr.dev",
+  "note": "Ids created by scripts/seed_demo_data.py. Remove with --cleanup.",
+  "jobs": [
+    "18b677f3-c1aa-4fe7-97e1-ef88ffb2c006",
+    "c726d0d1-82b9-44fb-97b5-3b4f4092484e",
+    "271ab862-c47e-40a3-8ec0-e927bf9c260b",
+    "5dc41e34-5663-477b-9270-82e5ab951645",
+    "8a64e990-8b4c-4149-8eb3-5137b095eff1",
+    "278c1b7b-01bc-40df-9295-0907f6e2c989",
+    "92e71cde-2330-4e23-b39b-52b900dbd112",
+    "cc344933-a62d-452a-a42f-aa8493f309f6",
+    "00ab9d50-022b-4c5d-b87f-600831b33fa7",
+    "f4692156-47f1-4115-858c-4ecb45763624"
+  ],
+  "services": [
+    "c7ef76a9-a7df-4a37-9565-255cedd5c463",
+    "902bf281-60e5-44c5-a935-708a1ba42184",
+    "c69d98b6-0ca0-4dfa-be91-71d252f3937d",
+    "f9bc8bec-01b3-4ec2-b658-ec0744038820",
+    "cf506e60-83f2-4b9a-9af7-50bc50bd0933",
+    "726940c6-d166-43d6-a861-5d272dae90e3",
+    "dd983690-0df9-4ab3-953d-af3caa7d930c",
+    "2a21fa4a-e0ef-49ab-989c-df8f26896599",
+    "0fb200d1-a26c-4923-bec3-6f22a9ff4709",
+    "614e1f10-d734-4554-9ed8-73d34e30d639"
+  ]
+}
