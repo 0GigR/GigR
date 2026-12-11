@@ -2,7 +2,8 @@ import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { KoraBrandMark } from '@/components/KoraBrandMark'
-import { getLandingCopy } from '@/lib/landingContent'
+import { AgentHeroDemo } from '@/components/landing/AgentHeroDemo'
+import { LIVE_AGENT_TRANSCRIPT, getLandingCopy } from '@/lib/landingContent'
 
 const mockUseRail = vi.fn()
 
@@ -67,5 +68,22 @@ describe('getLandingCopy', () => {
       expect(serialized).not.toContain('10,000')
       expect(serialized).not.toContain('100%')
     }
+  })
+})
+
+describe('AgentHeroDemo and live transcript', () => {
+  it('keeps the hero sentence composer while removing the dark Interactive Agent Walkthrough panel', () => {
+    const html = renderToStaticMarkup(React.createElement(AgentHeroDemo, { onOpenAuth: () => {} }))
+    expect(html).toContain('Describe what you need done')
+    expect(html).toContain('Ask Agent')
+    expect(html).not.toContain('Interactive Agent Walkthrough')
+    expect(html).not.toContain('bg-gray-950')
+  })
+
+  it('provides the trimmed real live agent run exchanges without mocked payment steps', () => {
+    expect(LIVE_AGENT_TRANSCRIPT.endpoint).toBe('POST /api/v1/ai/command')
+    expect(LIVE_AGENT_TRANSCRIPT.exchanges.length).toBeGreaterThanOrEqual(3)
+    expect(LIVE_AGENT_TRANSCRIPT.exchanges.length).toBeLessThanOrEqual(4)
+    expect(LIVE_AGENT_TRANSCRIPT.shortlist).toHaveLength(2)
   })
 })
