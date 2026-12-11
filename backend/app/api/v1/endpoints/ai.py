@@ -776,7 +776,9 @@ async def _handle_find_service(task: AgentTask, db: AsyncSession) -> Dict[str, A
                 pricing_tier = 1
             else:
                 pricing_tier = 2  # No prices listed -> ranked last
-            return (pricing_tier, distances.get(str(s.id), 99999.0))
+            # Best match first: a closer listing that only half-matches must not
+            # outrank the one that is actually what the user asked for.
+            return (-getattr(s, "search_relevance", 0), pricing_tier, distances.get(str(s.id), 99999.0))
 
         services.sort(key=_svc_rank_tuple)
         within.sort(key=_svc_rank_tuple)

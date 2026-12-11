@@ -173,7 +173,10 @@ async def search_services_by_text(
     Fixes the naive full-phrase bug where 'samsung repair guy' failed to match
     a service titled 'Samsung phone repairs'.
     """
-    from ..core.text_search import compact, tokenize_query, relevance_score
+    from ..core.text_search import (
+        compact, tokenize_query, relevance_score, stem,
+        specific_match_count, has_specific_tokens,
+    )
 
     tokens = tokenize_query(query)
     if tokens:
@@ -187,9 +190,10 @@ async def search_services_by_text(
         )
         conditions = []
         for t in tokens:
-            conditions.append(ServiceListing.title.ilike(f"%{t}%"))
-            conditions.append(ServiceListing.description.ilike(f"%{t}%"))
-            collapsed = compact(t)
+            root = stem(t)
+            conditions.append(ServiceListing.title.ilike(f"%{root}%"))
+            conditions.append(ServiceListing.description.ilike(f"%{root}%"))
+            collapsed = compact(root)
             if collapsed:
                 conditions.append(compact_title.like(f"%{collapsed}%"))
                 conditions.append(compact_description.like(f"%{collapsed}%"))
@@ -209,7 +213,21 @@ async def search_services_by_text(
     services = list(result.scalars().all())
 
     if tokens:
-        services.sort(key=lambda s: relevance_score(tokens, s.title, s.description), reverse=True)
+        # A listing must match at least one specific word of the query: "plumber"
+        # or "pipe repair" must never return "Phone repair" via the word "repair".
+        require_specific = has_specific_tokens(tokens)
+        ranked = []
+        for svc in services:
+            specific = specific_match_count(tokens, svc.title, svc.description)
+            if require_specific and specific == 0:
+                continue
+            svc.search_relevance = specific
+            ranked.append(svc)
+        ranked.sort(
+            key=lambda s: (s.search_relevance, relevance_score(tokens, s.title, s.description)),
+            reverse=True,
+        )
+        services = ranked
 
     return services[offset:offset + limit]
 

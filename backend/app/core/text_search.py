@@ -38,7 +38,45 @@ SYNONYM_EXPANSIONS = {
     "generator": ["electrician", "mechanic"],
     "wiring": ["electrician"],
     "spark": ["electrician"],
+    "light": ["electrician", "electrical"],
+    "lights": ["electrician", "electrical"],
+    "bulb": ["electrician", "electrical"],
+    "socket": ["electrician", "electrical"],
+    "power": ["electrician", "electrical"],
+    "nepa": ["electrician", "electrical"],
 }
+
+
+# Words that describe almost any trade. On their own they say nothing about
+# WHICH trade, so "pipe repair" must not match "Phone repair" just because
+# both contain "repair". A listing has to match at least one specific word.
+GENERIC_TOKENS = {
+    "repair", "repairs", "repairer", "fix", "fixes", "fixing", "fixer",
+    "work", "works", "worker", "workers", "expert", "experts", "man", "men",
+    "woman", "women", "technician", "technicians", "maintenance", "install",
+    "installation", "installer", "specialist", "professional", "pro",
+    "urgent", "urgently", "fast", "quick", "cheap", "affordable", "home",
+    "house", "office", "now", "today", "tonight", "tomorrow", "not", "working",
+    "broken", "spoilt", "spoiled", "problem", "issue", "issues",
+}
+
+# Suffixes trimmed so "plumber" also finds "plumbing", "cleaner" finds
+# "cleaning" and "electrician" finds "electrical". The stem must keep at least
+# five letters so short words are never reduced to something meaningless.
+_STEM_SUFFIXES = ("ings", "ians", "ers", "ing", "ian", "er", "s")
+_MIN_STEM = 5
+
+
+def stem(word: str) -> str:
+    """Trim one common suffix from ``word``, keeping at least five letters."""
+    for suffix in _STEM_SUFFIXES:
+        if word.endswith(suffix) and len(word) - len(suffix) >= _MIN_STEM:
+            return word[: -len(suffix)]
+    return word
+
+
+def is_generic(token: str) -> bool:
+    return token in GENERIC_TOKENS
 
 
 def tokenize_query(query: str) -> list[str]:
@@ -77,8 +115,25 @@ def relevance_score(tokens: list[str], *fields: str) -> int:
     """
     hay = " ".join(f or "" for f in fields).lower()
     compact_hay = compact(hay)
-    score = 0
-    for token in tokens:
-        if token in hay or (compact(token) and compact(token) in compact_hay):
-            score += 1
-    return score
+    return sum(1 for token in tokens if _token_in(token, hay, compact_hay))
+
+
+def _token_in(token: str, hay: str, compact_hay: str) -> bool:
+    for variant in {token, stem(token)}:
+        if variant in hay:
+            return True
+        collapsed = compact(variant)
+        if collapsed and collapsed in compact_hay:
+            return True
+    return False
+
+
+def specific_match_count(tokens: list[str], *fields: str) -> int:
+    """How many of the query's specific (non-generic) tokens appear in the fields."""
+    hay = " ".join(f or "" for f in fields).lower()
+    compact_hay = compact(hay)
+    return sum(1 for t in tokens if not is_generic(t) and _token_in(t, hay, compact_hay))
+
+
+def has_specific_tokens(tokens: list[str]) -> bool:
+    return any(not is_generic(t) for t in tokens)

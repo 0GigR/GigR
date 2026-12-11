@@ -232,7 +232,11 @@ async def _tool_search_services(db: AsyncSession, user: User, args: Dict[str, An
                 pricing_tier = 1
             else:
                 pricing_tier = 2  # Penalize missing pricing to the bottom
-            return (pricing_tier, s.distance_km if s.distance_km is not None else 99999.0)
+            return (
+                -getattr(s, "search_relevance", 0),
+                pricing_tier,
+                s.distance_km if s.distance_km is not None else 99999.0,
+            )
 
         candidate_services.sort(key=_tool_svc_rank)
 
