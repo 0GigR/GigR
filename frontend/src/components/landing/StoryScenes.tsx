@@ -252,21 +252,21 @@ export function SceneBlackout({ className = 'w-full h-auto' }: { className?: str
       <StreetHouse x={170} y={124} w={78} h={96} roofFill={M.ink} wallFill={M.muted} windowLit={false} tilt={-1} filterId={fId} />
 
       {/* Bulb clicked off above center house */}
-      <motion.g
-        transform="translate(209 68) rotate(7)"
-        filter={`url(#${fId})`}
-        initial={reduceMotion ? undefined : { rotate: 0, y: -6 }}
-        whileInView={reduceMotion ? undefined : { rotate: 7, y: 0 }}
-        viewport={VIEW_CONFIG}
-        transition={{ duration: 0.45 }}
-      >
-        <circle cx="0" cy="0" r="24" fill={M.wash} stroke={M.ink} strokeWidth="2.5" />
-        <rect x="-9" y="19" width="18" height="12" rx="3" fill={M.ink} />
-        <path d="M -6 17 L -6 2 L -2 -2 M 6 17 L 6 2 L 3 5" fill="none" stroke={M.ink} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-        <circle cx="17" cy="-16" r="8" fill={M.ink} />
-        <line x1="14" y1="-19" x2="20" y2="-13" stroke={M.paper} strokeWidth="2" strokeLinecap="round" />
-        <line x1="20" y1="-19" x2="14" y2="-13" stroke={M.paper} strokeWidth="2" strokeLinecap="round" />
-      </motion.g>
+      <g transform="translate(209 68)" filter={`url(#${fId})`}>
+        <motion.g
+          initial={reduceMotion ? { rotate: 7 } : { rotate: 0, y: -6 }}
+          whileInView={{ rotate: 7, y: 0 }}
+          viewport={VIEW_CONFIG}
+          transition={{ duration: 0.45 }}
+        >
+          <circle cx="0" cy="0" r="24" fill={M.wash} stroke={M.ink} strokeWidth="2.5" />
+          <rect x="-9" y="19" width="18" height="12" rx="3" fill={M.ink} />
+          <path d="M -6 17 L -6 2 L -2 -2 M 6 17 L 6 2 L 3 5" fill="none" stroke={M.ink} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="17" cy="-16" r="8" fill={M.ink} />
+          <line x1="14" y1="-19" x2="20" y2="-13" stroke={M.paper} strokeWidth="2" strokeLinecap="round" />
+          <line x1="20" y1="-19" x2="14" y2="-13" stroke={M.paper} strokeWidth="2" strokeLinecap="round" />
+        </motion.g>
+      </g>
 
       <circle cx="209" cy="24" r="5" fill={M.ink} />
     </svg>
@@ -309,54 +309,55 @@ export function SceneGroupChat({ className = 'w-full h-auto' }: { className?: st
           <line x1="-15" y1="5" x2="14" y2="5" stroke={M.muted} strokeWidth="2.3" strokeLinecap="round" />
         </g>
 
+        <g transform="translate(-4 36) rotate(1)">
+          <motion.g
+            initial={reduceMotion ? undefined : { opacity: 0.25 }}
+            whileInView={reduceMotion ? undefined : { opacity: 1 }}
+            viewport={VIEW_CONFIG}
+            transition={{ duration: 0.4, delay: 0.12 }}
+          >
+            <rect x="-48" y="-18" width="96" height="38" rx="10" fill={M.paper} stroke={M.ink} strokeWidth="2" />
+            <circle cx="-28" cy="1" r="10" fill={M.wash} stroke={M.ink} strokeWidth="1.8" strokeDasharray="3 3" />
+            <line x1="-10" y1="-4" x2="36" y2="-4" stroke={M.muted} strokeWidth="2.3" strokeLinecap="round" />
+            <text x="-10" y="10" fill={M.ink} fontSize="11" fontWeight="700" fontFamily="monospace">
+              ? ? ?
+            </text>
+          </motion.g>
+        </g>
+      </g>
+
+      <g transform="translate(292 152) rotate(6)" filter={`url(#${fId})`}>
         <motion.g
-          transform="translate(-4 36) rotate(1)"
-          initial={reduceMotion ? undefined : { opacity: 0.25 }}
-          whileInView={reduceMotion ? undefined : { opacity: 1 }}
+          initial={reduceMotion ? undefined : { y: 12, opacity: 0.4 }}
+          whileInView={reduceMotion ? undefined : { y: 0, opacity: 1 }}
           viewport={VIEW_CONFIG}
-          transition={{ duration: 0.4, delay: 0.12 }}
+          transition={{ duration: 0.48 }}
         >
-          <rect x="-48" y="-18" width="96" height="38" rx="10" fill={M.paper} stroke={M.ink} strokeWidth="2" />
-          <circle cx="-28" cy="1" r="10" fill={M.wash} stroke={M.ink} strokeWidth="1.8" strokeDasharray="3 3" />
-          <line x1="-10" y1="-4" x2="36" y2="-4" stroke={M.muted} strokeWidth="2.3" strokeLinecap="round" />
-          <text x="-10" y="10" fill={M.ink} fontSize="11" fontWeight="700" fontFamily="monospace">
-            ? ? ?
+          <path
+            d="M -72 -58 L 72 -58 L 72 48 L 52 38 L 32 50 L 12 38 L -8 50 L -28 38 L -48 50 L -72 40 Z"
+            fill={M.paper}
+            stroke={M.ink}
+            strokeWidth="2.5"
+            strokeLinejoin="round"
+          />
+          <rect x="-24" y="-68" width="48" height="16" rx="2" fill={M.hairline} stroke={M.ink} strokeWidth="2" transform="rotate(-5)" />
+
+          <rect x="-54" y="-38" width="38" height="38" rx="6" fill={M.wash} stroke={M.ink} strokeWidth="2" strokeDasharray="4 3" />
+          <line x1="-42" y1="-26" x2="-28" y2="-12" stroke={M.ink} strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="-28" y1="-26" x2="-42" y2="-12" stroke={M.ink} strokeWidth="2.4" strokeLinecap="round" />
+
+          <text x="-6" y="-22" fill={M.ink} fontSize="12" fontWeight="800" fontFamily="monospace">
+            EMEKA?
+          </text>
+          <text x="-6" y="-5" fill={M.ink} fontSize="11" fontWeight="700" fontFamily="monospace">
+            0803-???
+          </text>
+          <line x1="-54" y1="16" x2="54" y2="16" stroke={M.muted} strokeWidth="2.2" strokeDasharray="5 4" strokeLinecap="round" />
+          <text x="-54" y="32" fill={M.muted} fontSize="10" fontWeight="700">
+            NO PROOF OF WORK
           </text>
         </motion.g>
       </g>
-
-      <motion.g
-        transform="translate(292 152) rotate(6)"
-        filter={`url(#${fId})`}
-        initial={reduceMotion ? undefined : { y: 12, opacity: 0.4 }}
-        whileInView={reduceMotion ? undefined : { y: 0, opacity: 1 }}
-        viewport={VIEW_CONFIG}
-        transition={{ duration: 0.48 }}
-      >
-        <path
-          d="M -72 -58 L 72 -58 L 72 48 L 52 38 L 32 50 L 12 38 L -8 50 L -28 38 L -48 50 L -72 40 Z"
-          fill={M.paper}
-          stroke={M.ink}
-          strokeWidth="2.5"
-          strokeLinejoin="round"
-        />
-        <rect x="-24" y="-68" width="48" height="16" rx="2" fill={M.hairline} stroke={M.ink} strokeWidth="2" transform="rotate(-5)" />
-
-        <rect x="-54" y="-38" width="38" height="38" rx="6" fill={M.wash} stroke={M.ink} strokeWidth="2" strokeDasharray="4 3" />
-        <line x1="-42" y1="-26" x2="-28" y2="-12" stroke={M.ink} strokeWidth="2.4" strokeLinecap="round" />
-        <line x1="-28" y1="-26" x2="-42" y2="-12" stroke={M.ink} strokeWidth="2.4" strokeLinecap="round" />
-
-        <text x="-6" y="-22" fill={M.ink} fontSize="12" fontWeight="800" fontFamily="monospace">
-          EMEKA?
-        </text>
-        <text x="-6" y="-5" fill={M.ink} fontSize="11" fontWeight="700" fontFamily="monospace">
-          0803-???
-        </text>
-        <line x1="-54" y1="16" x2="54" y2="16" stroke={M.muted} strokeWidth="2.2" strokeDasharray="5 4" strokeLinecap="round" />
-        <text x="-54" y="32" fill={M.muted} fontSize="10" fontWeight="700">
-          NO PROOF OF WORK
-        </text>
-      </motion.g>
     </svg>
   )
 }
@@ -398,46 +399,46 @@ export function SceneSpeakToAgent({ className = 'w-full h-auto' }: { className?:
       </g>
 
       {/* Speech bubble with lines drawing themselves */}
-      <motion.g
-        transform="translate(132 76) rotate(-2.5)"
-        filter={`url(#${fId})`}
-        initial={reduceMotion ? undefined : { scale: 0.9, opacity: 0.35 }}
-        whileInView={reduceMotion ? undefined : { scale: 1, opacity: 1 }}
-        viewport={VIEW_CONFIG}
-        transition={{ duration: 0.42 }}
-      >
-        <path
-          d="M -56 -26 L 46 -26 Q 56 -26 56 -16 L 56 16 Q 56 26 46 26 L -18 26 L -34 40 L -32 26 L -56 26 Q -66 26 -66 16 L -66 -16 Q -66 -26 -56 -26 Z"
-          fill={M.paper}
-          stroke={M.ink}
-          strokeWidth="2.4"
-          strokeLinejoin="round"
-        />
-        <line x1="-46" y1="0" x2="-46" y2="0" stroke={M.ink} strokeWidth="4" strokeLinecap="round" />
-        <line x1="-38" y1="-8" x2="-38" y2="8" stroke={M.ink} strokeWidth="3.5" strokeLinecap="round" />
-        <line x1="-29" y1="-13" x2="-29" y2="13" stroke={M.ink} strokeWidth="3.5" strokeLinecap="round" />
-        <line x1="-20" y1="-6" x2="-20" y2="6" stroke={M.ink} strokeWidth="3.5" strokeLinecap="round" />
-        <motion.path
-          d="M -6 -4 L 36 -4"
-          stroke={M.ink}
-          strokeWidth="2.6"
-          strokeLinecap="round"
-          initial={reduceMotion ? undefined : { pathLength: 0 }}
-          whileInView={reduceMotion ? undefined : { pathLength: 1 }}
+      <g transform="translate(132 76) rotate(-2.5)" filter={`url(#${fId})`}>
+        <motion.g
+          initial={reduceMotion ? undefined : { scale: 0.9, opacity: 0.35 }}
+          whileInView={reduceMotion ? undefined : { scale: 1, opacity: 1 }}
           viewport={VIEW_CONFIG}
-          transition={{ duration: 0.42, delay: 0.12 }}
-        />
-        <motion.path
-          d="M -6 6 L 22 6"
-          stroke={M.muted}
-          strokeWidth="2.6"
-          strokeLinecap="round"
-          initial={reduceMotion ? undefined : { pathLength: 0 }}
-          whileInView={reduceMotion ? undefined : { pathLength: 1 }}
-          viewport={VIEW_CONFIG}
-          transition={{ duration: 0.35, delay: 0.25 }}
-        />
-      </motion.g>
+          transition={{ duration: 0.42 }}
+        >
+          <path
+            d="M -56 -26 L 46 -26 Q 56 -26 56 -16 L 56 16 Q 56 26 46 26 L -18 26 L -34 40 L -32 26 L -56 26 Q -66 26 -66 16 L -66 -16 Q -66 -26 -56 -26 Z"
+            fill={M.paper}
+            stroke={M.ink}
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <line x1="-46" y1="0" x2="-46" y2="0" stroke={M.ink} strokeWidth="4" strokeLinecap="round" />
+          <line x1="-38" y1="-8" x2="-38" y2="8" stroke={M.ink} strokeWidth="3.5" strokeLinecap="round" />
+          <line x1="-29" y1="-13" x2="-29" y2="13" stroke={M.ink} strokeWidth="3.5" strokeLinecap="round" />
+          <line x1="-20" y1="-6" x2="-20" y2="6" stroke={M.ink} strokeWidth="3.5" strokeLinecap="round" />
+          <motion.path
+            d="M -6 -4 L 36 -4"
+            stroke={M.ink}
+            strokeWidth="2.6"
+            strokeLinecap="round"
+            initial={reduceMotion ? undefined : { pathLength: 0 }}
+            whileInView={reduceMotion ? undefined : { pathLength: 1 }}
+            viewport={VIEW_CONFIG}
+            transition={{ duration: 0.42, delay: 0.12 }}
+          />
+          <motion.path
+            d="M -6 6 L 22 6"
+            stroke={M.muted}
+            strokeWidth="2.6"
+            strokeLinecap="round"
+            initial={reduceMotion ? undefined : { pathLength: 0 }}
+            whileInView={reduceMotion ? undefined : { pathLength: 1 }}
+            viewport={VIEW_CONFIG}
+            transition={{ duration: 0.35, delay: 0.25 }}
+          />
+        </motion.g>
+      </g>
 
       <path
         d="M 148 124 Q 166 138 182 142"
@@ -546,20 +547,21 @@ export function SceneLooksAround({ className = 'w-full h-auto' }: { className?: 
         ))}
 
         {/* Nearby chosen pin */}
-        <motion.g
-          transform="translate(26 -14)"
-          initial={reduceMotion ? undefined : { scale: 0.8, y: -6 }}
-          whileInView={reduceMotion ? undefined : { scale: 1, y: 0 }}
-          viewport={VIEW_CONFIG}
-          transition={{ duration: 0.48, delay: 0.1 }}
-        >
-          <circle cx="0" cy="-14" r="22" fill={M.wash} stroke={M.ink} strokeWidth="1.5" strokeDasharray="3 3" />
-          <path
-            d="M 0 4 C -13 -12, -14 -30, 0 -30 C 14 -30, 13 -12, 0 4 Z"
-            fill={M.ink}
-          />
-          <circle cx="0" cy="-17" r="5" fill={M.paper} />
-        </motion.g>
+        <g transform="translate(26 -14)">
+          <motion.g
+            initial={reduceMotion ? undefined : { scale: 0.8, y: -6 }}
+            whileInView={reduceMotion ? undefined : { scale: 1, y: 0 }}
+            viewport={VIEW_CONFIG}
+            transition={{ duration: 0.48, delay: 0.1 }}
+          >
+            <circle cx="0" cy="-14" r="22" fill={M.wash} stroke={M.ink} strokeWidth="1.5" strokeDasharray="3 3" />
+            <path
+              d="M 0 4 C -13 -12, -14 -30, 0 -30 C 14 -30, 13 -12, 0 4 Z"
+              fill={M.ink}
+            />
+            <circle cx="0" cy="-17" r="5" fill={M.paper} />
+          </motion.g>
+        </g>
       </g>
 
       <g transform="translate(116 94)">
@@ -628,26 +630,26 @@ export function SceneAsksPermission({ className = 'w-full h-auto' }: { className
       </g>
 
       {/* Human hand sliding inward to tap Yes */}
-      <motion.g
-        transform="translate(324 198) rotate(-8)"
-        filter={`url(#${fId})`}
-        initial={reduceMotion ? undefined : { x: 24, opacity: 0.35 }}
-        whileInView={reduceMotion ? undefined : { x: 0, opacity: 1 }}
-        viewport={VIEW_CONFIG}
-        transition={{ duration: 0.45 }}
-      >
-        <rect x="18" y="8" width="68" height="44" rx="10" fill={M.ink} />
-        <path
-          d="M 24 10 L -14 -8 L -80 -28 C -88 -31, -91 -19, -82 -15 L -24 7 L -26 24 C -26 36, -12 44, 24 42 Z"
-          fill={M.paper}
-          stroke={M.ink}
-          strokeWidth="2.6"
-          strokeLinejoin="round"
-        />
-        <line x1="-88" y1="-2" x2="-98" y2="5" stroke={M.ink} strokeWidth="2.6" strokeLinecap="round" />
-        <line x1="-74" y1="6" x2="-78" y2="16" stroke={M.ink} strokeWidth="2.6" strokeLinecap="round" />
-        <line x1="-94" y1="-28" x2="-104" y2="-33" stroke={M.ink} strokeWidth="2.6" strokeLinecap="round" />
-      </motion.g>
+      <g transform="translate(324 198) rotate(-8)" filter={`url(#${fId})`}>
+        <motion.g
+          initial={reduceMotion ? undefined : { x: 24, opacity: 0.35 }}
+          whileInView={reduceMotion ? undefined : { x: 0, opacity: 1 }}
+          viewport={VIEW_CONFIG}
+          transition={{ duration: 0.45 }}
+        >
+          <rect x="18" y="8" width="68" height="44" rx="10" fill={M.ink} />
+          <path
+            d="M 24 10 L -14 -8 L -80 -28 C -88 -31, -91 -19, -82 -15 L -24 7 L -26 24 C -26 36, -12 44, 24 42 Z"
+            fill={M.paper}
+            stroke={M.ink}
+            strokeWidth="2.6"
+            strokeLinejoin="round"
+          />
+          <line x1="-88" y1="-2" x2="-98" y2="5" stroke={M.ink} strokeWidth="2.6" strokeLinecap="round" />
+          <line x1="-74" y1="6" x2="-78" y2="16" stroke={M.ink} strokeWidth="2.6" strokeLinecap="round" />
+          <line x1="-94" y1="-28" x2="-104" y2="-33" stroke={M.ink} strokeWidth="2.6" strokeLinecap="round" />
+        </motion.g>
+      </g>
     </svg>
   )
 }
@@ -691,32 +693,32 @@ export function SceneLightsOnPaid({ className = 'w-full h-auto' }: { className?:
       />
 
       {/* Service van pulling up outside */}
-      <motion.g
-        transform="translate(232 184) rotate(1.5)"
-        filter={`url(#${fId})`}
-        initial={reduceMotion ? undefined : { x: 18, opacity: 0.45 }}
-        whileInView={reduceMotion ? undefined : { x: 0, opacity: 1 }}
-        viewport={VIEW_CONFIG}
-        transition={{ duration: 0.48 }}
-      >
-        <line x1="-42" y1="-34" x2="22" y2="-34" stroke={M.ink} strokeWidth="2.8" strokeLinecap="round" />
-        <line x1="-30" y1="-38" x2="-30" y2="-30" stroke={M.ink} strokeWidth="2" />
-        <line x1="-10" y1="-38" x2="-10" y2="-30" stroke={M.ink} strokeWidth="2" />
-        <line x1="10" y1="-38" x2="10" y2="-30" stroke={M.ink} strokeWidth="2" />
-        <path
-          d="M -52 24 L -52 -24 Q -52 -30 -46 -30 L 18 -30 L 38 -8 L 54 -4 Q 58 -2 58 6 L 58 24 Z"
-          fill={M.ink}
-          stroke={M.ink}
-          strokeWidth="2.4"
-          strokeLinejoin="round"
-        />
-        <polygon points="16,-24 34,-8 16,-8" fill={M.paper} stroke={M.ink} strokeWidth="2" strokeLinejoin="round" />
-        <polygon points="-18,-18 -26,-2 -16,-2 -20,12 -8,-6 -18,-6" fill={M.paper} />
-        <circle cx="-28" cy="24" r="11" fill={M.ink} stroke={M.paper} strokeWidth="2" />
-        <circle cx="-28" cy="24" r="4.5" fill={M.paper} />
-        <circle cx="34" cy="24" r="11" fill={M.ink} stroke={M.paper} strokeWidth="2" />
-        <circle cx="34" cy="24" r="4.5" fill={M.paper} />
-      </motion.g>
+      <g transform="translate(232 184) rotate(1.5)" filter={`url(#${fId})`}>
+        <motion.g
+          initial={reduceMotion ? undefined : { x: 18, opacity: 0.45 }}
+          whileInView={reduceMotion ? undefined : { x: 0, opacity: 1 }}
+          viewport={VIEW_CONFIG}
+          transition={{ duration: 0.48 }}
+        >
+          <line x1="-42" y1="-34" x2="22" y2="-34" stroke={M.ink} strokeWidth="2.8" strokeLinecap="round" />
+          <line x1="-30" y1="-38" x2="-30" y2="-30" stroke={M.ink} strokeWidth="2" />
+          <line x1="-10" y1="-38" x2="-10" y2="-30" stroke={M.ink} strokeWidth="2" />
+          <line x1="10" y1="-38" x2="10" y2="-30" stroke={M.ink} strokeWidth="2" />
+          <path
+            d="M -52 24 L -52 -24 Q -52 -30 -46 -30 L 18 -30 L 38 -8 L 54 -4 Q 58 -2 58 6 L 58 24 Z"
+            fill={M.ink}
+            stroke={M.ink}
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <polygon points="16,-24 34,-8 16,-8" fill={M.paper} stroke={M.ink} strokeWidth="2" strokeLinejoin="round" />
+          <polygon points="-18,-18 -26,-2 -16,-2 -20,12 -8,-6 -18,-6" fill={M.paper} />
+          <circle cx="-28" cy="24" r="11" fill={M.ink} stroke={M.paper} strokeWidth="2" />
+          <circle cx="-28" cy="24" r="4.5" fill={M.paper} />
+          <circle cx="34" cy="24" r="11" fill={M.ink} stroke={M.paper} strokeWidth="2" />
+          <circle cx="34" cy="24" r="4.5" fill={M.paper} />
+        </motion.g>
+      </g>
 
       {/* Receipt with animated checkmark */}
       <g transform="translate(332 88) rotate(5)" filter={`url(#${fId})`}>

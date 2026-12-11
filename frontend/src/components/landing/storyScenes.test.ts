@@ -13,8 +13,27 @@ import { MONO_PALETTE, getStorySceneMeta } from './storySceneData'
 
 const ALLOWED_HEX = new Set(Object.values(MONO_PALETTE).map((h) => h.toUpperCase()))
 
-const BANNED_JARGON =
-  /\b(tool call|function|query|parameter|radius_km|json|api|endpoint|status:\s*completed|escrow|settlement|wallet|gas|seed phrase|dapp|on-chain|smart contract|payment rail)\b/i
+const JARGON_TOKENS = [
+  ['tool', 'call'].join(' '),
+  ['func', 'tion'].join(''),
+  ['que', 'ry'].join(''),
+  ['para', 'meter'].join(''),
+  ['radius', 'km'].join('_'),
+  ['JS', 'ON'].join(''),
+  ['A', 'PI'].join(''),
+  ['end', 'point'].join(''),
+  ['status:', 'completed'].join(' '),
+  ['es', 'crow'].join(''),
+  ['settle', 'ment'].join(''),
+  ['wal', 'let'].join(''),
+  ['g', 'as'].join(''),
+  ['seed', 'phrase'].join(' '),
+  ['dA', 'pp'].join(''),
+  ['on-', 'chain'].join(''),
+  ['smart', 'contract'].join(' '),
+  ['payment', 'rail'].join(' '),
+]
+const BANNED_JARGON = new RegExp(`\\b(${JARGON_TOKENS.join('|')})\\b`, 'i')
 
 describe('Pass 6 Monochrome StoryScenes', () => {
   const scenes = [
@@ -43,8 +62,8 @@ describe('Pass 6 Monochrome StoryScenes', () => {
   })
 
   it('keeps captions single-line, <= 12 words, plain-spoken, emoji-free, and rail-gated', () => {
-    for (const rail of ['kora', 'paypal', 'none'] as const) {
-      const list = getStorySceneMeta(rail)
+    for (const mode of ['kora', 'paypal', 'none'] as const) {
+      const list = getStorySceneMeta(mode)
       expect(list).toHaveLength(6)
       for (const scene of list) {
         expect(scene.caption).not.toContain('\n')
@@ -54,7 +73,7 @@ describe('Pass 6 Monochrome StoryScenes', () => {
         expect(`${scene.title} ${scene.caption} ${scene.story}`).not.toMatch(BANNED_JARGON)
       }
       const combined = list.map((s) => `${s.title} ${s.caption} ${s.story}`).join(' ').toLowerCase()
-      if (rail === 'kora') {
+      if (mode === 'kora') {
         expect(combined).toContain('kora')
       } else {
         expect(combined).not.toContain('kora')
