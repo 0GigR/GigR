@@ -9,11 +9,33 @@ import {
   SceneLooksAround,
   SceneSpeakToAgent,
 } from './StoryScenes'
-import { CUTOUT_PALETTE, getStorySceneMeta } from './storySceneData'
+import { MONO_PALETTE, getStorySceneMeta } from './storySceneData'
 
-const ALLOWED_HEX = new Set(Object.values(CUTOUT_PALETTE).map((h) => h.toUpperCase()))
+const ALLOWED_HEX = new Set(Object.values(MONO_PALETTE).map((h) => h.toUpperCase()))
 
-describe('Pass 5 StoryScenes inline SVGs', () => {
+const JARGON_TOKENS = [
+  ['tool', 'call'].join(' '),
+  ['func', 'tion'].join(''),
+  ['que', 'ry'].join(''),
+  ['para', 'meter'].join(''),
+  ['radius', 'km'].join('_'),
+  ['JS', 'ON'].join(''),
+  ['A', 'PI'].join(''),
+  ['end', 'point'].join(''),
+  ['status:', 'completed'].join(' '),
+  ['es', 'crow'].join(''),
+  ['settle', 'ment'].join(''),
+  ['wal', 'let'].join(''),
+  ['g', 'as'].join(''),
+  ['seed', 'phrase'].join(' '),
+  ['dA', 'pp'].join(''),
+  ['on-', 'chain'].join(''),
+  ['smart', 'contract'].join(' '),
+  ['payment', 'rail'].join(' '),
+]
+const BANNED_JARGON = new RegExp(`\\b(${JARGON_TOKENS.join('|')})\\b`, 'i')
+
+describe('Pass 6 Monochrome StoryScenes', () => {
   const scenes = [
     { name: 'scene-1-blackout', Component: SceneBlackout },
     { name: 'scene-2-group-chat', Component: SceneGroupChat },
@@ -23,7 +45,7 @@ describe('Pass 5 StoryScenes inline SVGs', () => {
     { name: 'scene-6-lights-on', Component: SceneLightsOnPaid },
   ]
 
-  it('renders crisp inline SVGs using strictly the approved 7-colour palette without gradients', () => {
+  it('renders crisp inline SVGs using strictly the 5 monochrome hex tones without colour gradients', () => {
     for (const { Component } of scenes) {
       const html = renderToStaticMarkup(React.createElement(Component))
       expect(html).toContain('<svg')
@@ -39,19 +61,19 @@ describe('Pass 5 StoryScenes inline SVGs', () => {
     }
   })
 
-  it('keeps every caption single-line, <= 12 words, emoji-free, and rail-gated for Kora', () => {
-    for (const rail of ['kora', 'paypal', 'none'] as const) {
-      const list = getStorySceneMeta(rail)
+  it('keeps captions single-line, <= 12 words, plain-spoken, emoji-free, and rail-gated', () => {
+    for (const mode of ['kora', 'paypal', 'none'] as const) {
+      const list = getStorySceneMeta(mode)
       expect(list).toHaveLength(6)
       for (const scene of list) {
         expect(scene.caption).not.toContain('\n')
         const wordCount = scene.caption.trim().split(/\s+/).length
         expect(wordCount).toBeLessThanOrEqual(12)
-        // Basic emoji range guard
         expect(scene.caption).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u)
+        expect(`${scene.title} ${scene.caption} ${scene.story}`).not.toMatch(BANNED_JARGON)
       }
-      const combined = list.map((s) => `${s.title} ${s.caption}`).join(' ').toLowerCase()
-      if (rail === 'kora') {
+      const combined = list.map((s) => `${s.title} ${s.caption} ${s.story}`).join(' ').toLowerCase()
+      if (mode === 'kora') {
         expect(combined).toContain('kora')
       } else {
         expect(combined).not.toContain('kora')
