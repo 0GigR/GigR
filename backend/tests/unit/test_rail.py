@@ -21,7 +21,7 @@ def test_all_rails_offered_when_configured(all_rails):
 
 
 def test_default_rail_is_kora_and_accepts_none(all_rails, monkeypatch):
-    assert settings.default_rail == "kora"
+    assert settings.default_rail == "solana"
     monkeypatch.setattr(settings, "PAYMENT_RAIL", "none")
     assert settings.default_rail == "none"
     monkeypatch.setattr(settings, "PAYMENT_RAIL", "solana")
@@ -35,13 +35,13 @@ def test_header_choice_wins_over_default(all_rails):
             assert rail.current_rail() == chosen
         finally:
             rail.reset_request_rail(token)
-    assert rail.current_rail() == "kora"
+    assert rail.current_rail() == "solana"
 
 
 def test_unknown_value_falls_back_to_default(all_rails):
     token = rail.set_request_rail("bogus")
     try:
-        assert rail.current_rail() == "kora"
+        assert rail.current_rail() == "solana"
     finally:
         rail.reset_request_rail(token)
 
@@ -54,7 +54,7 @@ def test_agent_task_context_is_readopted(all_rails):
         assert rail.current_frontend_url() == "https://pay.example.com"
     finally:
         rail.adopt(None, None)
-    assert rail.current_rail() == "kora"
+    assert rail.current_rail() == "solana"
 
 
 async def test_every_request_carries_the_rail_end_to_end(all_rails, monkeypatch):

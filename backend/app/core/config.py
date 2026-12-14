@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     KORA_BASE_URL: str = Field(default="https://api.korapay.com", env="KORA_BASE_URL")
     # Default rail when a request carries no X-Payment-Rail header.
     # Accepts 'kora', 'none', 'solana', or 'paypal'. Defaults to 'kora'.
-    PAYMENT_RAIL: str = Field(default="kora", env="PAYMENT_RAIL")
+    PAYMENT_RAIL: str = Field(default="solana", env="PAYMENT_RAIL")
 
     # ── PayPal (REST API v2 Orders + Payments + v1 Payouts + Webhooks) ────────
     # Create a sandbox REST app at https://developer.paypal.com/dashboard/applications
